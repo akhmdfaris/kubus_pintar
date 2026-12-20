@@ -1,0 +1,28 @@
+name: kubus_pintar
+description: Pemindai dan pemecah kubus Rubik 3x3, 2x2, Pyraminx, dan Skewb.
+publish_to: none
+version: 1.0.0+1
+
+environment:
+  sdk: ">=3.3.0 <4.0.0"
+
+dependencies:
+  flutter:
+    sdk: flutter
+  camera: ^0.11.0
+  image: ^4.2.0
+  cuber: ^0.4.0
+
+dev_dependencies:
+  flutter_launcher_icons: ^0.14.4
+
+flutter:
+  uses-material-design: true
+
+flutter_launcher_icons:
+  android: true
+  ios: false
+  image_path: assets/icon.png
+  adaptive_icon_background: "#1B1530"
+  adaptive_icon_foreground: assets/icon_fg.png
+  min_sdk_android: 21
