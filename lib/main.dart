@@ -13,13 +13,6 @@ const colors = <Color>[Colors.white, Colors.red, Colors.green, Colors.yellow, Co
 const proto = [
   [.34, .34, 1.0], [.72, .14, .5], [.18, .60, .6], [.52, .45, .95], [.72, .26, .8], [.12, .27, .4]
 ];
-// Sudut pandang kubus 3D (yaw, pitch) untuk tiap slot sisi saat scan.
-const views = [
-  Offset(-.5, .9), Offset(-1.2, .45), Offset(-.3, .45), Offset(-.5, -.9), Offset(1.2, .45), Offset(2.8, .45)
-];
-
-void main() => runApp(MaterialApp(title: 'Kubus Pintar', theme: ThemeData.dark(useMaterial3: true), home: const Home()));
-
 // ---------- Geometri kubus ----------
 class St {
   final List<int> p, n;
@@ -1137,15 +1130,171 @@ List<double> cellColor(img.Image im, double cx, double cy, double h) {
 (List<List<double>>, double) scanP(Uint8List b) => scanPoly(b, puzP.pts, .035, true);
 (List<List<double>>, double) scanK(Uint8List b) => scanPoly(b, puzS.pts, .05, false);
 
+// ======================= TAMPILAN BARU =======================
+const bgDark = Color(0xFF14111A), lav = Color(0xFFD0BCFF), cyan = Color(0xFF22E5FF), cyanA = Color(0xE622E5FF), amber = Color(0xFFFFA000);
+const defPal = <Color>[Color(0xFFF4F4F4), Color(0xFFF44336), Color(0xFF43A047), Color(0xFFFFEB3B), Color(0xFFFB8C00), Color(0xFF1E88E5)];
+const swatches = <Color>[
+  Color(0xFFF4F4F4), Color(0xFFBDBDBD), Color(0xFF212121), Color(0xFFF44336), Color(0xFFD81B60), Color(0xFF8E24AA), Color(0xFF1E88E5),
+  Color(0xFF00ACC1), Color(0xFF43A047), Color(0xFFC0CA33), Color(0xFFFFEB3B), Color(0xFFFB8C00), Color(0xFF795548)
+];
+final List<Color> userPal = List<Color>.from(defPal);
+const palOrder = [0, 1, 5, 4, 2, 3];
+
+List<Color?> stateCols(List<int> s) => [for (final v in s) v < 0 ? null : userPal[v]];
+
+// ---------- Model tampilan (poligon, badan kubus kecil, gerakan) ----------
+class Geo {
+  final int nf, per;
+  Geo(this.nf, this.per);
+  final poly = <List<List<double>>>[], outline = <List<List<double>>>[], bodyPoly = <List<List<double>>>[];
+  final cen = <List<double>>[], nor = <List<double>>[], faceNor = <List<double>>[], bodyNor = <List<double>>[], bodyPos = <List<double>>[];
+  final axis = <List<double>>[], layerKey = <List<double>>[];
+  final face = <int>[];
+  final mv = <String>[];
+  final movers = <List<int>>[];
+  final ang = <double>[], arrowDir = <double>[];
+  double rad = 1.8, arrowLen = .62;
+  bool shrink = false;
+  int get n => poly.length;
+}
+
+Geo geoCube(List<St> g, double e, double cs) {
+  final n = g.length, per = n ~/ 6, geo = Geo(6, per);
+  geo.rad = e * sqrt(3.0);
+  geo.arrowLen = per == 9 ? 1.05 : 1.6;
+  final cubies = <String, List<double>>{};
+  for (var i = 0; i < n; i++) {
+    final s = g[i], a = axisOf(s.n), t1 = (a + 1) % 3, t2 = (a + 2) % 3, h = .46 * cs;
+    final ctr = [for (var k = 0; k < 3; k++) s.p[k] + s.n[k] * (e - 1)];
+    List<double> q(double u, double w) {
+      final r = List<double>.from(ctr);
+      r[t1] += u;
+      r[t2] += w;
+      return r;
+    }
+
+    geo.poly.add([q(-h, -h), q(h, -h), q(h, h), q(-h, h)]);
+    geo.cen.add(ctr);
+    geo.nor.add([for (final x in s.n) x.toDouble()]);
+    geo.face.add(i ~/ per);
+    cubies['${s.p}'] = [for (final x in s.p) x.toDouble()];
+  }
+  for (final c in cubies.values) {
+    for (var a = 0; a < 3; a++) {
+      for (final sg in [-1.0, 1.0]) {
+        final t1 = (a + 1) % 3, t2 = (a + 2) % 3, nn = [for (var k = 0; k < 3; k++) k == a ? sg : 0.0], h = cs / 2;
+        final ctr = [for (var k = 0; k < 3; k++) c[k] + nn[k] * h];
+        List<double> q(double u, double w) {
+          final r = List<double>.from(ctr);
+          r[t1] += u;
+          r[t2] += w;
+          return r;
+        }
+
+        geo.bodyPoly.add([q(-h, -h), q(h, -h), q(h, h), q(-h, h)]);
+        geo.bodyNor.add(nn);
+        geo.bodyPos.add(c);
+      }
+    }
+  }
+  for (var f = 0; f < 6; f++) {
+    final nm = g[f * per].n, a = axisOf(nm), t1 = (a + 1) % 3, t2 = (a + 2) % 3;
+    List<double> q(double u, double w) {
+      final r = [for (final x in nm) x * e];
+      r[t1] += u;
+      r[t2] += w;
+      return r;
+    }
+
+    geo.outline.add([q(-e, -e), q(e, -e), q(e, e), q(-e, e)]);
+    geo.faceNor.add([for (final x in nm) x.toDouble()]);
+  }
+  for (var fi = 0; fi < 6; fi++) {
+    final a = const [1, 0, 2, 1, 0, 2][fi], sg = fi < 3 ? 1 : -1, base = (sg == 1 ? -1.0 : 1.0) * pi / 2;
+    for (var v = 0; v < 3; v++) {
+      geo.mv.add(faces[fi] + const ['', "'", '2'][v]);
+      geo.axis.add([for (var k = 0; k < 3; k++) k == a ? 1.0 : 0.0]);
+      geo.ang.add(v == 0 ? base : (v == 1 ? -base : 2 * base));
+      geo.arrowDir.add(v == 1 ? -base.sign : base.sign);
+      geo.movers.add([for (var i = 0; i < n; i++) if (g[i].p[a] == sg) i]);
+      geo.layerKey.add([a.toDouble(), sg.toDouble()]);
+    }
+  }
+  return geo;
+}
+
+Geo geoFromPuz(Puz p) {
+  final g = Geo(p.nf, p.per);
+  g.rad = p.rad;
+  g.shrink = true;
+  g.poly.addAll(p.poly);
+  g.cen.addAll(p.cen);
+  g.nor.addAll(p.nor);
+  g.face.addAll(p.face);
+  g.outline.addAll(p.outline);
+  for (var f = 0; f < p.nf; f++) {
+    g.faceNor.add(p.nor[f * p.per]);
+  }
+  for (var k = 0; k < p.mv.length; k++) {
+    g.mv.add(p.mv[k]);
+    g.axis.add(p.axis[k]);
+    g.movers.add(p.movers[k]);
+    g.ang.add(p.dir[k] * 2 * pi / 3);
+    g.arrowDir.add(p.dir[k].toDouble());
+    g.layerKey.add(<double>[]);
+  }
+  return g;
+}
+
+/// Balok polos untuk gambar pratinjau di beranda (tanpa gerakan).
+(Geo, List<Color?>) geoBox(int nx, int ny, int nz) {
+  final geo = Geo(6, 1), cols = <Color?>[], sz = [nx, ny, nz];
+  geo.rad = sqrt((nx * nx + ny * ny + nz * nz).toDouble()) / 2;
+  const fa = [1, 0, 2, 1, 0, 2], fs = [1.0, 1.0, 1.0, -1.0, -1.0, -1.0];
+  for (var f = 0; f < 6; f++) {
+    final a = fa[f], t1 = (a + 1) % 3, t2 = (a + 2) % 3, nm = [for (var k = 0; k < 3; k++) k == a ? fs[f] : 0.0];
+    List<double> q(double u, double w) {
+      final r = [for (var k = 0; k < 3; k++) nm[k] * sz[a] / 2];
+      r[t1] += u;
+      r[t2] += w;
+      return r;
+    }
+
+    final hu = sz[t1] / 2, hw = sz[t2] / 2;
+    geo.outline.add([q(-hu, -hw), q(hu, -hw), q(hu, hw), q(-hu, hw)]);
+    geo.faceNor.add(nm);
+    for (var i = 0; i < sz[t1]; i++) {
+      for (var j = 0; j < sz[t2]; j++) {
+        final u = i - (sz[t1] - 1) / 2, w = j - (sz[t2] - 1) / 2, h = .46;
+        geo.poly.add([q(u - h, w - h), q(u + h, w - h), q(u + h, w + h), q(u - h, w + h)]);
+        geo.cen.add(q(u, w));
+        geo.nor.add(nm);
+        geo.face.add(f);
+        cols.add(defPal[f]);
+      }
+    }
+  }
+  return (geo, cols);
+}
+
+final Geo geo3 = geoCube(sts, 1.5, 1.0), geo2 = geoCube(sts2, 2.0, 2.0), geoPyr = geoFromPuz(puzP), geoSk = geoFromPuz(puzS);
+Geo geoOf(int code) => code == 3 ? geo3 : (code == 2 ? geo2 : (code == 4 ? geoPyr : geoSk));
+
 /// Sudut pandang (yaw, pitch) agar sisi f menghadap layar dengan sedikit miring.
-Offset polyView(Puz p, int f) {
-  final n = p.nor[f * p.per], r = sqrt(n[0] * n[0] + n[2] * n[2]);
+Offset faceView(Geo g, int f) {
+  final n = g.faceNor[f], r = sqrt(n[0] * n[0] + n[2] * n[2]);
   return Offset(atan2(-n[0], n[2]) - .35, atan2(n[1], r) + .3);
 }
 
-List<Color?> palCols(List<int> s, List<int> pal) => [for (final v in s) colors[pal[v]]];
+bool inPoly(List<Offset> p, Offset t) {
+  var c = false;
+  for (var i = 0, j = p.length - 1; i < p.length; j = i++) {
+    if ((p[i].dy > t.dy) != (p[j].dy > t.dy) && t.dx < (p[j].dx - p[i].dx) * (t.dy - p[i].dy) / (p[j].dy - p[i].dy) + p[i].dx) c = !c;
+  }
+  return c;
+}
 
-void paintArrow(Canvas canvas, Offset a, Offset b) {
+void arrowPaint(Canvas canvas, Offset a, Offset b, bool twice) {
   final d = b - a, len = d.distance;
   if (len < 1) return;
   final u = d / len, w = Offset(-u.dy, u.dx), hs = len * .3;
@@ -1155,112 +1304,206 @@ void paintArrow(Canvas canvas, Offset a, Offset b) {
     ..lineTo(l.dx, l.dy)
     ..lineTo(r.dx, r.dy)
     ..close();
-  for (var pass = 0; pass < 2; pass++) {
-    final col = pass == 0 ? Colors.white : Colors.black;
-    canvas.drawLine(
-        a,
-        base,
-        Paint()
-          ..color = col
-          ..strokeWidth = pass == 0 ? 6.0 : 3.0
-          ..strokeCap = StrokeCap.round);
-    canvas.drawPath(
-        head,
-        Paint()
-          ..color = col
-          ..style = pass == 0 ? PaintingStyle.stroke : PaintingStyle.fill
-          ..strokeWidth = 4
-          ..strokeJoin = StrokeJoin.round);
+  final wid = (len / 14).clamp(2.0, 5.0).toDouble();
+  canvas.drawLine(
+      a,
+      base,
+      Paint()
+        ..color = Colors.white
+        ..strokeWidth = wid + 3
+        ..strokeCap = StrokeCap.round);
+  canvas.drawPath(
+      head,
+      Paint()
+        ..color = Colors.white
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 3
+        ..strokeJoin = StrokeJoin.round);
+  canvas.drawLine(
+      a,
+      base,
+      Paint()
+        ..color = cyan
+        ..strokeWidth = wid
+        ..strokeCap = StrokeCap.round);
+  canvas.drawPath(head, Paint()..color = cyan);
+  if (twice) {
+    final tp = TextPainter(
+        text: const TextSpan(text: '×2', style: TextStyle(color: cyan, fontSize: 14, fontWeight: FontWeight.bold, shadows: [Shadow(color: Colors.white, blurRadius: 3)])),
+        textDirection: TextDirection.ltr)
+      ..layout();
+    tp.paint(canvas, (a + b) / 2 - Offset(tp.width / 2, tp.height / 2 + 12));
   }
 }
 
-class PolyPainter extends CustomPainter {
-  final Puz p;
-  final List<Color?> c;
-  final double yaw, pitch, zoom;
-  final int? mv;
-  PolyPainter(this.p, this.c, this.yaw, this.pitch, [this.mv, this.zoom = 1.0]);
+class _V {
+  final double sc, ca, sa, cp, sp;
+  final Offset off;
+  _V(Size size, double rad, double yaw, double pitch, double zoom)
+      : sc = size.shortestSide / (rad * 2.3) * zoom,
+        off = Offset(size.width / 2, size.height / 2),
+        ca = cos(yaw),
+        sa = sin(yaw),
+        cp = cos(pitch),
+        sp = sin(pitch);
+
+  List<double> tr(List<double> v) {
+    final z1 = -v[0] * sa + v[2] * ca;
+    return [v[0] * ca + v[2] * sa, v[1] * cp - z1 * sp, v[1] * sp + z1 * cp];
+  }
+
+  Offset pt(List<double> v) {
+    final t = tr(v);
+    return off + Offset(t[0] * sc, -t[1] * sc);
+  }
+}
+
+class _It {
+  final List<Offset> pts;
+  final double z, lw;
+  final Color fill;
+  final Color? line;
+  _It(this.pts, this.z, this.fill, this.line, this.lw);
+}
+
+class PuzPainter extends CustomPainter {
+  final Geo g;
+  final List<Color?> cols;
+  final double yaw, pitch, zoom, prog;
+  final int? anim, arrow, sel, faceHi;
+  final Color hiColor;
+  PuzPainter(this.g, this.cols, this.yaw, this.pitch, {this.zoom = 1.0, this.prog = 0, this.anim, this.arrow, this.sel, this.faceHi, this.hiColor = amber});
 
   @override
   void paint(Canvas canvas, Size size) {
-    final sc = size.shortestSide / (p.rad * 2.3) * zoom, off = Offset(size.width / 2, size.height / 2);
-    final ca = cos(yaw), sa = sin(yaw), cp = cos(pitch), sp = sin(pitch);
-    List<double> tr(List<double> v) {
-      final z1 = -v[0] * sa + v[2] * ca;
-      return [v[0] * ca + v[2] * sa, v[1] * cp - z1 * sp, v[1] * sp + z1 * cp];
-    }
-
-    Offset pt(List<double> v) {
-      final t = tr(v);
-      return off + Offset(t[0] * sc, -t[1] * sc);
-    }
-
-    Path path(List<List<double>> vs, double k) {
-      final c0 = vcen(vs), out = Path();
-      for (var i = 0; i < vs.length; i++) {
-        final o = pt(vadd(c0, vmul(vsub(vs[i], c0), k)));
-        if (i == 0) {
-          out.moveTo(o.dx, o.dy);
-        } else {
-          out.lineTo(o.dx, o.dy);
-        }
-      }
-      out.close();
-      return out;
-    }
-
-    final seen = <int>[];
-    for (var f = 0; f < p.nf; f++) {
-      if (tr(p.nor[f * p.per])[2] <= .02) continue;
-      seen.add(f);
-      canvas.drawPath(path(p.outline[f], 1.02), Paint()..color = const Color(0xFF111111));
-      for (var i = f * p.per; i < f * p.per + p.per; i++) {
-        canvas.drawPath(path(p.poly[i], .9), Paint()..color = c[i] ?? const Color(0xFF3A3A3A));
-      }
-    }
-    final k = mv;
+    final v = _V(size, g.rad, yaw, pitch, zoom), k = anim;
+    final movS = List<bool>.filled(g.poly.length, false);
     if (k != null) {
-      for (final f in seen) {
-        final idx = [for (final i in p.movers[k]) if (p.face[i] == f) i];
+      for (final i in g.movers[k]) {
+        movS[i] = true;
+      }
+    }
+    bool movB(int i) {
+      if (k == null || g.layerKey[k].isEmpty) return false;
+      final lk = g.layerKey[k];
+      return (g.bodyPos[i][lk[0].toInt()] - lk[1]).abs() < .01;
+    }
+
+    List<double> rv(List<double> x, bool m) => (k != null && m) ? rodr(x, g.axis[k], g.ang[k] * prog) : x;
+
+    final its = <_It>[];
+    if (g.bodyPoly.isEmpty) {
+      for (var f = 0; f < g.nf; f++) {
+        if (v.tr(g.faceNor[f])[2] <= .02) continue;
+        its.add(_It([for (final q in g.outline[f]) v.pt(q)], -100, const Color(0xFF0E0D12), null, 0));
+      }
+    }
+    for (var i = 0; i < g.bodyPoly.length; i++) {
+      final m = movB(i);
+      if (v.tr(rv(g.bodyNor[i], m))[2] <= 0) continue;
+      final vs = [for (final q in g.bodyPoly[i]) rv(q, m)];
+      its.add(_It([for (final q in vs) v.pt(q)], v.tr(vcen(vs))[2], const Color(0xFF0E0D12), const Color(0xFF2B2833), .6));
+    }
+    for (var i = 0; i < g.poly.length; i++) {
+      final m = movS[i];
+      if (v.tr(rv(g.nor[i], m))[2] <= .01) continue;
+      var vs = [for (final q in g.poly[i]) rv(q, m)];
+      if (g.shrink) {
+        final c0 = vcen(vs);
+        vs = [for (final q in vs) vadd(c0, vmul(vsub(q, c0), .9))];
+      }
+      final col = cols[i] ?? const Color(0xFF3B3F4A);
+      its.add(_It([for (final q in vs) v.pt(q)], v.tr(vcen(vs))[2] + .03, col, col, 2.2));
+    }
+    its.sort((a, b) => a.z.compareTo(b.z));
+    for (final it in its) {
+      final path = Path()..addPolygon(it.pts, true);
+      canvas.drawPath(path, Paint()..color = it.fill);
+      final ln = it.line;
+      if (ln != null) {
+        canvas.drawPath(
+            path,
+            Paint()
+              ..color = ln
+              ..style = PaintingStyle.stroke
+              ..strokeWidth = it.lw
+              ..strokeJoin = StrokeJoin.round);
+      }
+    }
+    final fh = faceHi;
+    if (fh != null && g.outline.isNotEmpty && v.tr(g.faceNor[fh])[2] > .02) {
+      canvas.drawPath(
+          Path()..addPolygon([for (final q in g.outline[fh]) v.pt(q)], true),
+          Paint()
+            ..color = hiColor
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = 2);
+    }
+    final sl = sel;
+    if (sl != null && sl < g.poly.length && v.tr(g.nor[sl])[2] > .01) {
+      canvas.drawPath(
+          Path()..addPolygon([for (final q in g.poly[sl]) v.pt(q)], true),
+          Paint()
+            ..color = cyan
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = 3.2
+            ..strokeJoin = StrokeJoin.round);
+    }
+    final ak = arrow;
+    if (ak != null && k == null) {
+      for (var f = 0; f < g.nf; f++) {
+        if (v.tr(g.faceNor[f])[2] <= .02) continue;
+        final idx = [for (final i in g.movers[ak]) if (g.face[i] == f) i];
         if (idx.isEmpty) continue;
-        final rep = vcen([for (final i in idx) p.cen[i]]), n = p.nor[f * p.per];
-        var vel = vmul(vcross(vnorm(p.axis[k]), rep), p.dir[k].toDouble());
+        final rep = vcen([for (final i in idx) g.cen[i]]), n = g.faceNor[f];
+        var vel = vmul(vcross(vnorm(g.axis[ak]), rep), g.arrowDir[ak]);
         vel = vsub(vel, vmul(n, vdot(vel, n)));
         if (vdot(vel, vel) < 1e-9) continue;
         vel = vnorm(vel);
-        final len = idx.length > 1 ? .62 : .3, base = vadd(rep, vmul(n, .03));
-        paintArrow(canvas, pt(vadd(base, vmul(vel, -len))), pt(vadd(base, vmul(vel, len))));
+        final len = idx.length > 1 ? g.arrowLen : .3, base = vadd(rep, vmul(n, .03));
+        arrowPaint(canvas, v.pt(vadd(base, vmul(vel, -len))), v.pt(vadd(base, vmul(vel, len))), g.mv[ak].endsWith('2'));
       }
-    }
-    for (var i = 0; i < p.labPos.length; i++) {
-      final q = vmul(p.labPos[i], 1.18);
-      if (tr(q)[2] < 0) continue;
-      final tp = TextPainter(
-          text: TextSpan(text: p.labTxt[i], style: const TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.bold, shadows: [Shadow(color: Colors.black, blurRadius: 4)])),
-          textDirection: TextDirection.ltr)
-        ..layout();
-      final o = pt(q);
-      tp.paint(canvas, o - Offset(tp.width / 2, tp.height / 2));
     }
   }
 
+  int? hit(Size size, Offset pos) {
+    final v = _V(size, g.rad, yaw, pitch, zoom);
+    int? best;
+    var bz = -1e9;
+    for (var i = 0; i < g.poly.length; i++) {
+      if (v.tr(g.nor[i])[2] <= .01) continue;
+      if (!inPoly([for (final q in g.poly[i]) v.pt(q)], pos)) continue;
+      final z = v.tr(g.cen[i])[2];
+      if (z > bz) {
+        bz = z;
+        best = i;
+      }
+    }
+    return best;
+  }
+
   @override
-  bool shouldRepaint(PolyPainter o) => true;
+  bool shouldRepaint(PuzPainter o) => true;
 }
 
-/// Garis bantu di atas kamera: segitiga Pyraminx (kind 4) atau muka Skewb (kind 5).
-class GuidePainter extends CustomPainter {
-  final int kind;
-  GuidePainter(this.kind);
+/// Garis bantu di atas kamera sesuai jenis puzzle.
+class GuideP extends CustomPainter {
+  final int code;
+  GuideP(this.code);
 
   @override
   void paint(Canvas canvas, Size size) {
     final pa = Paint()
-      ..color = Colors.white
+      ..color = cyanA
       ..style = PaintingStyle.stroke
-      ..strokeWidth = 1.5;
+      ..strokeWidth = 1.6;
     Offset o(double x, double y) => Offset(x * size.width, y * size.height);
-    if (kind == 4) {
+    if (code == 2 || code == 3) {
+      for (var i = 0; i <= code; i++) {
+        canvas.drawLine(o(i / code, 0), o(i / code, 1), pa);
+        canvas.drawLine(o(0, i / code), o(1, i / code), pa);
+      }
+    } else if (code == 4) {
       final a = o(.5, .093), b = o(.03, .907), c = o(.97, .907);
       Offset at(int i, int j) => a * (1 - i / 3) + b * ((i - j) / 3) + c * (j / 3);
       canvas.drawPath(
@@ -1285,162 +1528,203 @@ class GuidePainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(GuidePainter o) => false;
+  bool shouldRepaint(GuideP o) => false;
 }
 
-// ---------- Gambar kubus 3D ----------
-class CubePainter extends CustomPainter {
-  final List<Color?> c;
-  final double yaw, pitch;
-  final String? mv;
-  final int kind;
-  final double zoom;
-  CubePainter(this.c, this.yaw, this.pitch, [this.mv, this.kind = 3, this.zoom = 1.0]);
+// ---------- Denah kubus (tab Origami) ----------
+const netPos = [[1, 0], [2, 1], [1, 1], [1, 2], [0, 1], [3, 1]];
 
-  void arrow(Canvas canvas, Offset a, Offset b, bool twice) {
-    final d = b - a, len = d.distance;
-    if (len < 1) return;
-    final u = d / len, w = Offset(-u.dy, u.dx), hs = len * .3;
-    final l = b - u * hs + w * (hs * .55), r = b - u * hs - w * (hs * .55), base = b - u * (hs * .6);
-    final head = Path()
-      ..moveTo(b.dx, b.dy)
-      ..lineTo(l.dx, l.dy)
-      ..lineTo(r.dx, r.dy)
-      ..close();
-    for (var pass = 0; pass < 2; pass++) {
-      final col = pass == 0 ? Colors.white : Colors.black;
-      canvas.drawLine(
-          a,
-          base,
-          Paint()
-            ..color = col
-            ..strokeWidth = pass == 0 ? 6.0 : 3.0
-            ..strokeCap = StrokeCap.round);
-      canvas.drawPath(
-          head,
-          Paint()
-            ..color = col
-            ..style = pass == 0 ? PaintingStyle.stroke : PaintingStyle.fill
-            ..strokeWidth = 4
-            ..strokeJoin = StrokeJoin.round);
-    }
-    if (twice) {
-      final tp = TextPainter(
-          text: const TextSpan(
-              text: '×2', style: TextStyle(color: Colors.black, fontSize: 13, fontWeight: FontWeight.bold, shadows: [Shadow(color: Colors.white, blurRadius: 5)])),
-          textDirection: TextDirection.ltr)
-        ..layout();
-      tp.paint(canvas, (a + b) / 2 - Offset(tp.width / 2, tp.height / 2 + 12));
-    }
+Rect netCell(Size s, int n, int idx) {
+  final cs = min(s.width / (4 * n), s.height / (3 * n)) * .94, ox = (s.width - cs * 4 * n) / 2, oy = (s.height - cs * 3 * n) / 2;
+  final f = idx ~/ (n * n), r = (idx % (n * n)) ~/ n, c = idx % n;
+  return Rect.fromLTWH(ox + (netPos[f][0] * n + c) * cs, oy + (netPos[f][1] * n + r) * cs, cs, cs);
+}
+
+int? netHit(Size s, int n, Offset p) {
+  for (var i = 0; i < 6 * n * n; i++) {
+    if (netCell(s, n, i).contains(p)) return i;
   }
+  return null;
+}
+
+class NetPainter extends CustomPainter {
+  final int n, sel;
+  final List<int> state;
+  NetPainter(this.n, this.state, this.sel);
 
   @override
   void paint(Canvas canvas, Size size) {
-    final g = kind == 3 ? sts : sts2, per = kind * kind, ex = kind == 3 ? 1.5 : 2.0, hs = kind == 3 ? .46 : .9;
-    final sc = size.shortestSide / (ex * 3.6) * zoom, off = Offset(size.width / 2, size.height / 2);
-    final ca = cos(yaw), sa = sin(yaw), cp = cos(pitch), sp = sin(pitch);
-    List<double> tr(List<double> v) {
-      final z1 = -v[0] * sa + v[2] * ca;
-      return [v[0] * ca + v[2] * sa, v[1] * cp - z1 * sp, v[1] * sp + z1 * cp];
+    for (var i = 0; i < 6 * n * n; i++) {
+      final r = RRect.fromRectAndRadius(netCell(size, n, i).deflate(1.6), const Radius.circular(4));
+      canvas.drawRRect(r, Paint()..color = state[i] < 0 ? const Color(0xFF3B3F4A) : userPal[state[i]]);
     }
-
-    Offset pt(List<double> v) {
-      final t = tr(v);
-      return off + Offset(t[0] * sc, -t[1] * sc);
-    }
-
-    Path quad(List<double> ctr, int a, double h) {
-      final t1 = (a + 1) % 3, t2 = (a + 2) % 3;
-      const sg = [[-1, -1], [1, -1], [1, 1], [-1, 1]];
-      final path = Path();
-      for (var k = 0; k < 4; k++) {
-        final v = List<double>.from(ctr);
-        v[t1] += sg[k][0] * h;
-        v[t2] += sg[k][1] * h;
-        final o = pt(v);
-        if (k == 0) {
-          path.moveTo(o.dx, o.dy);
-        } else {
-          path.lineTo(o.dx, o.dy);
-        }
-      }
-      path.close();
-      return path;
-    }
-
-    for (var f = 0; f < 6; f++) {
-      final n = g[f * per].n, a = axisOf(n);
-      if (tr([n[0].toDouble(), n[1].toDouble(), n[2].toDouble()])[2] <= .01) continue;
-      canvas.drawPath(quad([for (final v in n) v * ex], a, ex), Paint()..color = const Color(0xFF111111));
-      for (var i = f * per; i < f * per + per; i++) {
-        final p = g[i].p;
-        final ctr = [for (var j = 0; j < 3; j++) p[j] + n[j] * (ex - 1)];
-        final path = quad(ctr, a, hs);
-        canvas.drawPath(path, Paint()..color = c[i] ?? const Color(0xFF3A3A3A));
-      }
-    }
-    final m = mv;
-    if (m != null) {
-      final fi = faces.indexOf(m[0]), ax = axes[fi], sg = fi < 3 ? 1 : -1;
-      final cnt = m.length == 1 ? 1 : (m[1] == '2' ? 2 : 3);
-      for (var f = 0; f < 6; f++) {
-        final n = g[f * per].n, a = axisOf(n);
-        if (a == ax || tr([n[0].toDouble(), n[1].toDouble(), n[2].toDouble()])[2] <= .01) continue;
-        final t = 3 - ax - a;
-        var q = [0, 0, 0];
-        q[a] = 3 * n[a];
-        q[ax] = 2 * sg;
-        q = rot(q, ax);
-        if (fi >= 3) {
-          q = rot(rot(q, ax), ax);
-        }
-        var dir = q[t] > 0 ? 1 : -1;
-        if (cnt == 3) dir = -dir;
-        List<double> pnt(double tv) {
-          final v = <double>[0, 0, 0];
-          v[a] = n[a] * (ex + .05);
-          v[ax] = sg * 1.0;
-          v[t] = tv;
-          return v;
-        }
-
-        arrow(canvas, pt(pnt(-dir * ex * .633)), pt(pnt(dir * ex * .633)), cnt == 2);
-      }
-    }
+    final f = sel ~/ (n * n);
+    canvas.drawRect(
+        Rect.fromPoints(netCell(size, n, f * n * n).topLeft, netCell(size, n, f * n * n + n * n - 1).bottomRight),
+        Paint()
+          ..color = amber
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 2);
+    canvas.drawRRect(
+        RRect.fromRectAndRadius(netCell(size, n, sel).deflate(1.6), const Radius.circular(4)),
+        Paint()
+          ..color = cyan
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 3);
   }
 
   @override
-  bool shouldRepaint(CubePainter o) => true;
+  bool shouldRepaint(NetPainter o) => true;
 }
 
-List<Color?> toCols(List<int> s) => [for (final v in s) colors[v]];
-
-// ---------- Layar scan ----------
-class Scan extends StatefulWidget {
-  final int n;
-  const Scan({super.key, this.n = 3});
-  @override
-  State<Scan> createState() => _ScanState();
+// ---------- Pemecah dan pemindaian (dijalankan di isolate) ----------
+/// args = [kode puzzle, ...warna 0..5 atau -1]; hasil = (pesan galat, daftar langkah).
+(String?, List<String>) solveManual(List<int> a) {
+  final code = a[0], s = a.sublist(1), none = <String>[];
+  if (s.contains(-1)) return ('Masih ada kotak yang belum diwarnai.', none);
+  final need = code == 3 ? 9 : (code == 2 ? 4 : (code == 4 ? 9 : 5)), want = code == 4 ? 4 : 6;
+  final cnt = List.filled(6, 0);
+  for (final v in s) {
+    cnt[v]++;
+  }
+  final used = [for (var c = 0; c < 6; c++) if (cnt[c] > 0) c];
+  if (used.length != want || used.any((c) => cnt[c] != need)) {
+    final wrong = [for (final c in used) if (cnt[c] != need) '${names[c]} ${cnt[c]}'];
+    final extra = wrong.isEmpty ? 'Jumlah warna yang dipakai belum sesuai.' : 'Yang belum pas: ${wrong.join(', ')}.';
+    return ('Setiap warna harus ada $need kotak ($want warna). $extra', none);
+  }
+  final map = {for (var i = 0; i < used.length; i++) used[i]: i}, r = [for (final v in s) map[v]!];
+  const msgBad = 'Susunan warna ini tidak mungkin ada pada puzzle asli. Periksa lagi warna yang kemungkinan salah.';
+  List<String>? m;
+  if (code == 3) {
+    final letter = List.filled(6, -1);
+    for (var f = 0; f < 6; f++) {
+      letter[r[f * 9 + 4]] = f;
+    }
+    if (letter.contains(-1)) return ('Warna kotak tengah di tiap sisi harus berbeda.', none);
+    try {
+      m = solve([for (final v in r) faces[letter[v]]].join());
+    } catch (_) {
+      m = null;
+    }
+  } else if (code == 2) {
+    m = solve2(r);
+  } else if (code == 4) {
+    m = pySolve(r);
+  } else {
+    m = skSolve(r);
+  }
+  return m == null ? (msgBad, none) : (null, m);
 }
 
+List<List<int>> stepStates(int code, List<int> s0, List<String> mv) {
+  final out = <List<int>>[s0];
+  for (final m in mv) {
+    final c = out.last;
+    if (code == 3) {
+      out.add(applyMove(c, m));
+    } else if (code == 2) {
+      out.add(applyMoveG(c, m, sts2, key2));
+    } else {
+      final p = code == 4 ? puzP : puzS;
+      out.add(p.apply(c, p.mv.indexOf(m)));
+    }
+  }
+  return out;
+}
+
+/// args = [kode puzzle, foto mentah]; hasil = daftar susunan warna (indeks palet) yang cocok.
+List<List<int>> scanToStates(List<Object> a) {
+  final code = a[0] as int, raw = [for (final e in a[1] as List) List<double>.from(e as List)];
+  if (code == 3) return [buildState(raw)];
+  if (code == 2) {
+    final r = solveScan2(raw);
+    return [for (var i = 0; i + 1 < r.length; i += 2) List<int>.from(r[i] as List)];
+  }
+  final r = code == 4 ? solveScanP(raw) : solveScanK(raw);
+  if (r.length < 3) return [];
+  final pal = List<int>.from(r[0] as List);
+  return [
+    for (var i = 1; i + 1 < r.length; i += 2) [for (final v in List<int>.from(r[i] as List)) pal[v]]
+  ];
+}
+
+List<int> randomState(int code) {
+  final rnd = Random();
+  if (code == 3) {
+    var s = [for (var i = 0; i < 54; i++) i ~/ 9];
+    for (var i = 0; i < 25; i++) {
+      s = applyMove(s, faces[rnd.nextInt(6)] + const ['', "'", '2'][rnd.nextInt(3)]);
+    }
+    return s;
+  }
+  if (code == 2) {
+    var s = [for (var i = 0; i < 24; i++) i ~/ 4];
+    for (var i = 0; i < 20; i++) {
+      s = applyMoveG(s, 'RUF'[rnd.nextInt(3)] + const ['', "'", '2'][rnd.nextInt(3)], sts2, key2);
+    }
+    return s;
+  }
+  final p = code == 4 ? puzP : puzS;
+  var s = code == 4 ? [for (var i = 0; i < 36; i++) const [1, 2, 5, 3][i ~/ 9]] : [for (var i = 0; i < 30; i++) i ~/ 5];
+  for (var i = 0; i < 20; i++) {
+    s = p.apply(s, rnd.nextInt(p.mv.length));
+  }
+  return s;
+}
+
+// ---------- Kamera ----------
 class Slot {
   double sh = 0;
   List<List<double>>? d;
   Future<void>? f;
 }
 
-class _ScanState extends State<Scan> {
+void showHelp(BuildContext context, String text) {
+  showDialog<void>(
+    context: context,
+    builder: (ctx) => AlertDialog(
+      title: const Text('Cara pakai'),
+      content: Text(text),
+      actions: [TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Mengerti'))],
+    ),
+  );
+}
+
+class HelpBtn extends StatelessWidget {
+  final String text;
+  const HelpBtn(this.text, {super.key});
+  @override
+  Widget build(BuildContext context) => InkWell(
+        onTap: () => showHelp(context, text),
+        child: Container(
+          width: 32,
+          height: 32,
+          decoration: BoxDecoration(color: lav, borderRadius: BorderRadius.circular(6)),
+          alignment: Alignment.center,
+          child: const Text('?', style: TextStyle(color: Color(0xFF381E72), fontWeight: FontWeight.bold, fontSize: 18)),
+        ),
+      );
+}
+
+class CameraPane extends StatefulWidget {
+  final int code;
+  final void Function(List<List<int>> states) onDone;
+  const CameraPane({super.key, required this.code, required this.onDone});
+  @override
+  State<CameraPane> createState() => _CameraPaneState();
+}
+
+class _CameraPaneState extends State<CameraPane> {
   CameraController? cam;
   final slots = <Slot>[];
-  bool busy = false, torch = false, finishing = false;
-  double ev = 0, minEv = 0, maxEv = 0;
-  bool streaming = false;
-  double sharpNow = 0, sharpPeak = 1, lumNow = 128;
-  int lastFrameMs = 0, lastAimMs = 0;
-  Offset tgt = views[0];
-  Puz? get puz => widget.n == 4 ? puzP : (widget.n == 5 ? puzS : null);
-  int get nf => puz?.nf ?? 6;
-  String? error;
+  bool busy = false, torch = false, finishing = false, flashAuto = true, streaming = false;
+  double ev = 0, minEv = 0, maxEv = 0, sharpNow = 0, sharpPeak = 1, lumNow = 128;
+  int lastFrameMs = 0, lastAimMs = 0, lastTuneMs = 0;
+  String? error, note;
+  late final Geo geo = geoOf(widget.code);
+  late Offset tgt = faceView(geo, 0);
+  int get nf => geo.nf;
 
   @override
   void initState() {
@@ -1461,13 +1745,13 @@ class _ScanState extends State<Scan> {
         await c.setExposureOffset(0);
         await c.setFocusMode(FocusMode.auto);
         minEv = max(await c.getMinExposureOffset(), -3.0);
-        maxEv = min(await c.getMaxExposureOffset(), 1.0);
+        maxEv = min(await c.getMaxExposureOffset(), 2.0);
       } catch (_) {}
       if (mounted) setState(() => cam = c);
       await aim();
       await startStream();
     } catch (e) {
-      if (mounted) setState(() => error = 'Kamera tidak bisa dibuka: $e');
+      if (mounted) setState(() => error = 'Kamera tidak bisa dibuka. Periksa izin kamera di pengaturan HP.');
     }
   }
 
@@ -1476,6 +1760,13 @@ class _ScanState extends State<Scan> {
     streaming = false;
     cam?.dispose();
     super.dispose();
+  }
+
+  Future<void> aim([Offset o = const Offset(.5, .5)]) async {
+    try {
+      await cam!.setFocusPoint(o);
+      await cam!.setExposurePoint(o);
+    } catch (_) {}
   }
 
   Future<void> startStream() async {
@@ -1496,7 +1787,26 @@ class _ScanState extends State<Scan> {
     } catch (_) {}
   }
 
-  /// Menilai ketajaman dan kecerahan dari kanal luminans (Y) tiap 0,25 detik; fokus ulang otomatis jika buram.
+  Future<void> setTorch(bool on) async {
+    torch = on;
+    try {
+      await cam!.setFlashMode(on ? FlashMode.torch : FlashMode.off);
+    } catch (_) {}
+    if (mounted) setState(() {});
+    await aim();
+  }
+
+  void toggleFlash() {
+    if (torch) {
+      setTorch(false);
+      flashAuto = false;
+    } else {
+      flashAuto = !flashAuto;
+    }
+    setState(() {});
+  }
+
+  /// Menilai ketajaman dan kecerahan dari kanal Y; fokus ulang dan atur cahaya otomatis.
   void onFrame(CameraImage im) {
     final now = DateTime.now().millisecondsSinceEpoch;
     if (!streaming || now - lastFrameMs < 250) return;
@@ -1520,76 +1830,61 @@ class _ScanState extends State<Scan> {
       lastAimMs = now;
       aim();
     }
+    autoTune(now);
     if (mounted) setState(() {});
   }
 
-  String instruksi() {
-    final base = widget.n == 4
-        ? 'Letakkan satu sisi segitiga di garis bantu dengan ujungnya menghadap atas (urutan sisi bebas).'
-        : (widget.n == 5 ? 'Letakkan satu sisi di garis bantu (urutan dan putaran sisi bebas).' : 'Arahkan sisi mana saja ke kotak (urutan dan putaran bebas).');
-    return '$base Ketuk layar untuk fokus. Jarak 15-20 cm, tahan diam; senter hanya jika gelap.';
-  }
-
-  Widget statusChip() {
-    if (!streaming) return const SizedBox.shrink();
-    var t = 'Tajam';
-    var c = Colors.green;
-    if (lumNow > 205) {
-      t = 'Terlalu terang: geser kecerahan ke kiri';
-      c = Colors.red;
-    } else if (lumNow < 55) {
-      t = 'Terlalu gelap: geser ke kanan atau nyalakan senter';
-      c = Colors.red;
-    } else if (sharpNow < sharpPeak * .6) {
-      t = 'Memfokus... tahan diam';
-      c = Colors.orange;
+  /// Kecerahan dan lampu senter diatur otomatis: terlalu gelap naikkan, terlalu terang turunkan.
+  void autoTune(int now) {
+    final c = cam;
+    if (c == null || busy || finishing || now - lastTuneMs < 900) return;
+    if (lumNow > 185 && ev > minEv) {
+      lastTuneMs = now;
+      ev = max(minEv, ev - .5);
+      c.setExposureOffset(ev);
+    } else if (lumNow < 90 && ev < maxEv) {
+      lastTuneMs = now;
+      ev = min(maxEv, ev + .5);
+      c.setExposureOffset(ev);
+    } else if (flashAuto && !torch && lumNow < 55 && ev >= maxEv - .01) {
+      lastTuneMs = now;
+      setTorch(true);
+    } else if (torch && lumNow > 215) {
+      lastTuneMs = now;
+      setTorch(false);
     }
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-      decoration: BoxDecoration(color: c.withOpacity(.85), borderRadius: BorderRadius.circular(12)),
-      child: Text(t, textAlign: TextAlign.center, style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.bold)),
-    );
   }
 
-  Future<void> aim([Offset o = const Offset(.5, .5)]) async {
-    try {
-      await cam!.setFocusPoint(o);
-      await cam!.setExposurePoint(o);
-    } catch (_) {}
+  void say(String t) {
+    if (!mounted) return;
+    setState(() => note = t);
+    Future.delayed(const Duration(seconds: 3), () {
+      if (mounted && note == t) setState(() => note = null);
+    });
   }
-
-  /// Kunci fokus dan cahaya selama memotret agar tidak bergeser antar foto.
-  Future<void> lockCam(bool on) async {
-    try {
-      await cam!.setFocusMode(on ? FocusMode.locked : FocusMode.auto);
-      await cam!.setExposureMode(on ? ExposureMode.locked : ExposureMode.auto);
-    } catch (_) {}
-  }
-
-  /// Putar kubus 3D ke sisi berikutnya lewat jalur terpendek.
-  int faceOf(int slot) => slot;
 
   void goTo() {
-    final pz = puz;
-    final v = pz != null ? polyView(pz, min(slots.length, nf - 1)) : views[faceOf(min(slots.length, 5))];
+    final v = faceView(geo, min(slots.length, nf - 1));
     tgt = Offset(v.dx + 2 * pi * ((tgt.dx - v.dx) / (2 * pi)).round(), v.dy);
   }
 
+  (List<List<double>>, double) Function(Uint8List) get scanFn =>
+      widget.code == 3 ? scan3 : (widget.code == 2 ? scan2 : (widget.code == 4 ? scanP : scanK));
+
   List<Color?> shown() {
-    final pz = puz, per = pz?.per ?? widget.n * widget.n, out = List<Color?>.filled(pz?.n ?? per * 6, null);
+    final out = List<Color?>.filled(geo.n, null), per = geo.per;
     for (var f = 0; f < min(slots.length + 1, nf); f++) {
-      final d = f < slots.length ? slots[f].d : null, base = faceOf(f) * per;
+      final d = f < slots.length ? slots[f].d : null;
       if (d == null) {
         for (var j = 0; j < per; j++) {
-          out[base + j] = const Color(0xFF8A8A8A);
+          out[f * per + j] = const Color(0xFF5A5766);
         }
         continue;
       }
-      final mx = d.map((p) => p.reduce((a, b) => a > b ? a : b)).reduce((a, b) => a > b ? a : b);
-      final k = 255 / (mx < 1 ? 1 : mx);
+      final mx = d.map((p) => p.reduce((a, b) => a > b ? a : b)).reduce((a, b) => a > b ? a : b), k = 255 / (mx < 1 ? 1 : mx);
       for (var j = 0; j < per; j++) {
         final p = d[j];
-        out[base + j] = Color.fromARGB(255, (p[0] * k).clamp(0, 255).toInt(), (p[1] * k).clamp(0, 255).toInt(), (p[2] * k).clamp(0, 255).toInt());
+        out[f * per + j] = Color.fromARGB(255, (p[0] * k).clamp(0, 255).toInt(), (p[1] * k).clamp(0, 255).toInt(), (p[2] * k).clamp(0, 255).toInt());
       }
     }
     return out;
@@ -1607,23 +1902,18 @@ class _ScanState extends State<Scan> {
       await stopStream();
       final file = await cam!.takePicture();
       await startStream();
-      final bytes = await File(file.path).readAsBytes();
-      final slot = Slot();
-      slot.f = compute(widget.n == 3 ? scan3 : (widget.n == 2 ? scan2 : (widget.n == 4 ? scanP : scanK)), bytes).then((r) {
+      final bytes = await File(file.path).readAsBytes(), slot = Slot();
+      slot.f = compute(scanFn, bytes).then((r) {
         slot.d = r.$1;
         slot.sh = r.$2;
         final others = [for (final x in slots) if (x != slot && x.sh > 0) x.sh];
         final br = r.$1.map((p) => (p[0] + p[1] + p[2]) / 3).reduce((a, b) => a + b) / r.$1.length;
-        String? warn;
         if (br > 215) {
-          warn = 'Foto sisi ini terlalu terang (warna bisa pucat). Turunkan kecerahan lalu ulangi sisi ini.';
+          say('Foto sisi ini terlalu terang. Ulangi sisi ini.');
         } else if (br < 35) {
-          warn = 'Foto sisi ini terlalu gelap. Naikkan kecerahan atau nyalakan senter lalu ulangi sisi ini.';
+          say('Foto sisi ini terlalu gelap. Ulangi sisi ini.');
         } else if (others.length >= 2 && r.$2 < .55 * (others.reduce((a, b) => a + b) / others.length)) {
-          warn = 'Sisi ini tampak kurang tajam. Jika perlu, ulangi sisi ini.';
-        }
-        if (mounted && warn != null) {
-          ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(warn)));
+          say('Foto sisi ini agak buram. Kalau perlu, ulangi sisi ini.');
         }
         if (mounted) setState(() {});
       });
@@ -1631,7 +1921,7 @@ class _ScanState extends State<Scan> {
       goTo();
     } catch (e) {
       await startStream();
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Gagal memotret: $e')));
+      say('Foto gagal diambil. Coba lagi.');
     }
     busy = false;
     if (mounted) setState(() {});
@@ -1643,452 +1933,754 @@ class _ScanState extends State<Scan> {
     try {
       await Future.wait(slots.map((x) => x.f!));
       final raw = <List<double>>[for (final x in slots) ...x.d!];
-      if (torch) {
-        await cam!.setFlashMode(FlashMode.off);
-        torch = false;
-      }
       await stopStream();
-      if (widget.n == 3) {
-        final state = await compute(buildState, raw);
-        if (!mounted) return;
-        slots.clear();
-        goTo();
-        await Navigator.push(context, MaterialPageRoute(builder: (_) => Review(state)));
-      } else if (widget.n == 2) {
-        final res = await compute(solveScan2, raw);
-        if (!mounted) return;
-        slots.clear();
-        goTo();
-        await Navigator.push(context, MaterialPageRoute(builder: (_) => Result2(res)));
-      } else {
-        final res = await compute(widget.n == 4 ? solveScanP : solveScanK, raw);
-        final pz = puz!;
-        if (!mounted) return;
-        slots.clear();
-        goTo();
-        await Navigator.push(context, MaterialPageRoute(builder: (_) => ResultP(pz, res)));
+      if (torch) await setTorch(false);
+      final res = await compute(scanToStates, <Object>[widget.code, raw]);
+      slots.clear();
+      goTo();
+      if (res.isEmpty) {
+        say('Warna belum terbaca dengan benar. Coba lagi dengan cahaya yang lebih terang.');
+      } else if (mounted) {
+        widget.onDone(res);
       }
-      if (mounted) await startStream();
     } catch (e) {
       slots.clear();
       goTo();
-      if (mounted) await startStream();
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Gagal memproses: $e')));
+      say('Pemindaian gagal. Coba ulangi dari sisi pertama.');
     }
+    if (mounted) await startStream();
     if (mounted) setState(() => finishing = false);
+  }
+
+  Widget chip() {
+    if (!streaming) return const SizedBox.shrink();
+    var t = 'Fokus bagus';
+    var c = const Color(0xFF2E7D32);
+    if (sharpNow < sharpPeak * .6) {
+      t = 'Sedang memfokus, tahan sebentar';
+      c = const Color(0xFFEF6C00);
+    } else if (lumNow > 185 || lumNow < 90) {
+      t = 'Menyesuaikan cahaya...';
+      c = const Color(0xFF6A5ACD);
+    }
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+      decoration: BoxDecoration(color: c, borderRadius: BorderRadius.circular(12)),
+      child: Text(t, style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.w600)),
+    );
+  }
+
+  String get helpText => widget.code == 4
+      ? 'Letakkan satu sisi segitiga di garis bantu, ujung segitiga menghadap atas. Urutan sisi bebas. Ambil foto untuk tiap sisi.'
+      : 'Arahkan satu sisi ke kotak. Urutan dan putaran sisi bebas, yang penting semua sisi terfoto. Kamera mengatur cahaya dan lampu sendiri.';
+
+  @override
+  Widget build(BuildContext context) {
+    final c = cam;
+    if (c == null) return Center(child: Padding(padding: const EdgeInsets.all(24), child: Text(error ?? 'Membuka kamera...', textAlign: TextAlign.center)));
+    final size = c.value.previewSize!, done = slots.length;
+    return LayoutBuilder(builder: (ctx, bc) {
+      final side = min(bc.maxWidth, bc.maxHeight * .55);
+      return Column(children: [
+        Center(
+          child: SizedBox(
+            width: side,
+            height: side,
+            child: GestureDetector(
+              onTapDown: (d) => aim(Offset(d.localPosition.dx / side, .5 + (d.localPosition.dy / side - .5) * size.height / size.width)),
+              child: Stack(fit: StackFit.expand, children: [
+                ClipRect(child: FittedBox(fit: BoxFit.cover, child: SizedBox(width: size.height, height: size.width, child: CameraPreview(c)))),
+                FractionallySizedBox(
+                  widthFactor: .7,
+                  heightFactor: .7,
+                  child: DecoratedBox(
+                    decoration: const BoxDecoration(color: Color(0x22FFFFFF)),
+                    child: CustomPaint(size: Size.infinite, painter: GuideP(widget.code)),
+                  ),
+                ),
+                Positioned(top: 8, left: 8, child: HelpBtn(helpText)),
+                Positioned(
+                  top: 2,
+                  right: 2,
+                  child: IconButton(
+                    onPressed: toggleFlash,
+                    icon: Icon(torch ? Icons.flash_on : (flashAuto ? Icons.flash_auto : Icons.flash_off), color: Colors.white),
+                  ),
+                ),
+                Positioned(bottom: 8, left: 8, right: 8, child: Center(child: chip())),
+              ]),
+            ),
+          ),
+        ),
+        if (note != null) Padding(padding: const EdgeInsets.fromLTRB(16, 6, 16, 0), child: Text(note!, textAlign: TextAlign.center, style: const TextStyle(color: amber, fontSize: 13))),
+        Expanded(
+          child: TweenAnimationBuilder<Offset>(
+            tween: Tween<Offset>(end: tgt),
+            duration: const Duration(milliseconds: 900),
+            curve: Curves.easeInOutCubic,
+            builder: (ctx, o, _) => CustomPaint(
+              size: Size.infinite,
+              painter: PuzPainter(geo, shown(), o.dx, o.dy, faceHi: min(done, nf - 1), hiColor: cyan),
+            ),
+          ),
+        ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+          child: Row(children: [
+            Expanded(
+              child: FilledButton(
+                onPressed: busy || finishing || done >= nf ? null : shoot,
+                child: Text(finishing ? 'Memproses...' : 'Ambil foto sisi ${min(done + 1, nf)} dari $nf'),
+              ),
+            ),
+            if (done > 0 && !finishing)
+              IconButton(
+                tooltip: 'Ulangi sisi sebelumnya',
+                icon: const Icon(Icons.undo),
+                onPressed: () => setState(() {
+                  slots.removeLast();
+                  goTo();
+                }),
+              ),
+          ]),
+        ),
+      ]);
+    });
+  }
+}
+
+// ---------- Layar puzzle: Kamera, Model, Origami ----------
+Future<Color?> pickColor(BuildContext context, Color cur) => showDialog<Color>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Pilih warna'),
+        content: Wrap(spacing: 10, runSpacing: 10, children: [
+          for (final c in swatches)
+            InkWell(
+              onTap: () => Navigator.pop(ctx, c),
+              child: Container(
+                width: 44,
+                height: 44,
+                decoration: BoxDecoration(color: c, borderRadius: BorderRadius.circular(8), border: Border.all(color: c == cur ? cyan : Colors.white24, width: c == cur ? 3 : 1)),
+              ),
+            ),
+        ]),
+      ),
+    );
+
+class PuzzleScreen extends StatefulWidget {
+  final int code;
+  const PuzzleScreen({super.key, required this.code});
+  @override
+  State<PuzzleScreen> createState() => _PuzzleState();
+}
+
+class _PuzzleState extends State<PuzzleScreen> with TickerProviderStateMixin {
+  bool get cube => widget.code == 2 || widget.code == 3;
+  late final Geo geo = geoOf(widget.code);
+  late final TabController tab = TabController(length: cube ? 3 : 2, vsync: this);
+  late final AnimationController vc = AnimationController(vsync: this, duration: const Duration(milliseconds: 650));
+  late List<int> state = List<int>.filled(geo.n, -1);
+  int sel = 0, candIdx = 0;
+  String? err;
+  bool busy = false;
+  List<List<int>> cands = [];
+  Offset view = const Offset(-.7, .5), vFrom = const Offset(-.7, .5), vTo = const Offset(-.7, .5);
+
+  int get need => widget.code == 3 ? 9 : (widget.code == 2 ? 4 : (widget.code == 4 ? 9 : 5));
+
+  @override
+  void initState() {
+    super.initState();
+    view = faceView(geo, 0);
+    vc.addListener(() {
+      setState(() => view = Offset.lerp(vFrom, vTo, Curves.easeInOutCubic.transform(vc.value))!);
+    });
+  }
+
+  @override
+  void dispose() {
+    tab.dispose();
+    vc.dispose();
+    super.dispose();
+  }
+
+  void goView(Offset t) {
+    vFrom = view;
+    vTo = Offset(t.dx + 2 * pi * ((view.dx - t.dx) / (2 * pi)).round(), t.dy);
+    vc.forward(from: 0);
+  }
+
+  void moveTo(int j) {
+    final f0 = geo.face[sel];
+    setState(() => sel = j);
+    if (geo.face[j] != f0) goView(faceView(geo, geo.face[j]));
+  }
+
+  int nextSel(int i) {
+    for (var d = 1; d <= geo.n; d++) {
+      final j = (i + d) % geo.n;
+      if (state[j] < 0) return j;
+    }
+    return (i + 1) % geo.n;
+  }
+
+  void paintSel(int c) {
+    state[sel] = c;
+    err = null;
+    moveTo(nextSel(sel));
+  }
+
+  void onScanned(List<List<int>> r) {
+    setState(() {
+      cands = r;
+      candIdx = 0;
+      state = List<int>.from(r[0]);
+      sel = 0;
+      err = null;
+    });
+    goView(faceView(geo, 0));
+    tab.animateTo(1);
+  }
+
+  Future<void> solveNow() async {
+    if (busy) return;
+    setState(() {
+      busy = true;
+      err = null;
+    });
+    final r = await compute(solveManual, <int>[widget.code, ...state]);
+    if (!mounted) return;
+    setState(() {
+      busy = false;
+      err = r.$1;
+    });
+    if (r.$1 == null) {
+      Navigator.push(context, MaterialPageRoute(builder: (_) => SolutionScreen(code: widget.code, start: List<int>.from(state), moves: r.$2)));
+    }
+  }
+
+  Future<void> editPalette() async {
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, set) => AlertDialog(
+          title: const Text('Atur warna'),
+          content: SizedBox(
+            width: double.maxFinite,
+            child: ListView(shrinkWrap: true, children: [
+              for (var i = 0; i < 6; i++)
+                ListTile(
+                  leading: Container(width: 36, height: 36, decoration: BoxDecoration(color: userPal[i], borderRadius: BorderRadius.circular(8))),
+                  title: Text(names[i]),
+                  subtitle: const Text('Ketuk untuk mengganti'),
+                  onTap: () async {
+                    final c = await pickColor(ctx, userPal[i]);
+                    if (c != null) {
+                      userPal[i] = c;
+                      set(() {});
+                      if (mounted) setState(() {});
+                    }
+                  },
+                ),
+            ]),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () {
+                userPal
+                  ..clear()
+                  ..addAll(defPal);
+                set(() {});
+                setState(() {});
+              },
+              child: const Text('Kembalikan'),
+            ),
+            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Selesai')),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget palette() {
+    final cnt = List.filled(6, 0);
+    for (final v in state) {
+      if (v >= 0) cnt[v]++;
+    }
+    return GridView.count(
+      crossAxisCount: 2,
+      childAspectRatio: 2.8,
+      mainAxisSpacing: 8,
+      crossAxisSpacing: 8,
+      shrinkWrap: true,
+      physics: const NeverScrollableScrollPhysics(),
+      padding: const EdgeInsets.symmetric(horizontal: 16),
+      children: [
+        for (final c in palOrder)
+          Material(
+            color: userPal[c],
+            borderRadius: BorderRadius.circular(10),
+            child: InkWell(
+              borderRadius: BorderRadius.circular(10),
+              onTap: () => paintSel(c),
+              child: Center(
+                child: Text('${cnt[c]}/$need', style: TextStyle(color: userPal[c].computeLuminance() > .5 ? Colors.black54 : Colors.white70, fontWeight: FontWeight.w600)),
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+
+  Widget controls() => Column(mainAxisSize: MainAxisSize.min, children: [
+        if (cands.length > 1)
+          TextButton(
+            onPressed: () => setState(() {
+              candIdx = (candIdx + 1) % cands.length;
+              state = List<int>.from(cands[candIdx]);
+            }),
+            child: Text('Warna tidak sama? Coba susunan lain (${candIdx + 1}/${cands.length})'),
+          ),
+        if (err != null)
+          Container(
+            width: double.infinity,
+            margin: const EdgeInsets.fromLTRB(16, 4, 16, 4),
+            padding: const EdgeInsets.all(10),
+            decoration: BoxDecoration(color: const Color(0xFF3A1F1F), borderRadius: BorderRadius.circular(8)),
+            child: Text(err!, style: const TextStyle(color: Color(0xFFFFB4AB), fontSize: 13)),
+          ),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+          child: SizedBox(width: double.infinity, child: FilledButton(onPressed: busy ? null : solveNow, child: Text(busy ? 'Mencari solusi...' : 'Cari solusi'))),
+        ),
+        palette(),
+        TextButton.icon(onPressed: editPalette, icon: const Icon(Icons.palette_outlined), label: const Text('Atur warna')),
+      ]);
+
+  static const helpModel = 'Ketuk kotak untuk memilih, lalu ketuk warna di bawah. Pilihan otomatis pindah ke kotak berikutnya. Geser layar untuk memutar model. Setelah semua kotak terisi, tekan "Cari solusi".';
+
+  Widget modelTab() => Column(children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 8, 8, 0),
+          child: Row(children: [
+            const HelpBtn(helpModel),
+            const Spacer(),
+            IconButton(
+              tooltip: 'Acak warna',
+              icon: const Icon(Icons.shuffle, color: lav),
+              onPressed: () => setState(() {
+                state = randomState(widget.code);
+                err = null;
+                cands = [];
+              }),
+            ),
+          ]),
+        ),
+        Expanded(
+          flex: 5,
+          child: LayoutBuilder(builder: (ctx, bc) {
+            final size = Size(bc.maxWidth, bc.maxHeight);
+            PuzPainter mk() => PuzPainter(geo, stateCols(state), view.dx, view.dy, sel: sel, faceHi: geo.face[sel]);
+            return GestureDetector(
+              onPanUpdate: (d) {
+                vc.stop();
+                setState(() => view = Offset(view.dx + d.delta.dx * .01, (view.dy + d.delta.dy * .01).clamp(-1.45, 1.45).toDouble()));
+              },
+              onTapUp: (d) {
+                final i = mk().hit(size, d.localPosition);
+                if (i != null) setState(() => sel = i);
+              },
+              child: CustomPaint(size: size, painter: mk()),
+            );
+          }),
+        ),
+        Flexible(flex: 5, child: SingleChildScrollView(child: controls())),
+      ]);
+
+  Widget origamiTab() {
+    final n = widget.code;
+    return Column(children: [
+      const Padding(padding: EdgeInsets.fromLTRB(16, 8, 8, 0), child: Align(alignment: Alignment.centerLeft, child: HelpBtn('Ini denah kubus yang dibuka datar. Ketuk kotak untuk memilih, lalu ketuk warna di bawah.'))),
+      Expanded(
+        flex: 5,
+        child: LayoutBuilder(builder: (ctx, bc) {
+          final size = Size(bc.maxWidth, bc.maxHeight);
+          return GestureDetector(
+            onTapUp: (d) {
+              final i = netHit(size, n, d.localPosition);
+              if (i != null) setState(() => sel = i);
+            },
+            child: CustomPaint(size: size, painter: NetPainter(n, state, sel)),
+          );
+        }),
+      ),
+      Flexible(flex: 5, child: SingleChildScrollView(child: controls())),
+    ]);
   }
 
   @override
   Widget build(BuildContext context) {
-    if (cam == null) {
-      return Scaffold(appBar: AppBar(title: const Text('Scan')), body: Center(child: Text(error ?? 'Membuka kamera...')));
-    }
-    final done = slots.length, size = cam!.value.previewSize!, pz = puz;
+    Tab t(IconData i, String s) => Tab(child: Row(mainAxisSize: MainAxisSize.min, children: [Icon(i, size: 20), const SizedBox(width: 6), Text(s)]));
     return Scaffold(
-      appBar: AppBar(title: Text('Sisi ${min(done + 1, nf)}/$nf'), actions: [
-        IconButton(
-            icon: Icon(torch ? Icons.flash_on : Icons.flash_off),
-            onPressed: () async {
-              torch = !torch;
-              await cam!.setFlashMode(torch ? FlashMode.torch : FlashMode.off);
-              setState(() {});
-              await aim();
-            })
-      ]),
-      body: SafeArea(
-        child: LayoutBuilder(builder: (ctx, bc) {
-          final camSide = min(bc.maxWidth, bc.maxHeight * .36);
-          final cubeH = (bc.maxHeight - camSide - 270).clamp(120.0, 400.0).toDouble();
-          return SingleChildScrollView(
-            child: Column(children: [
-              Padding(
-                  padding: const EdgeInsets.fromLTRB(12, 6, 12, 6),
-                  child: Text(instruksi(), textAlign: TextAlign.center, style: const TextStyle(fontSize: 13))),
-              SizedBox(
-                width: camSide,
-                height: camSide,
-                child: LayoutBuilder(
-                  builder: (c2, b2) => GestureDetector(
-                    onTapDown: (d) => aim(Offset(d.localPosition.dx / b2.maxWidth, .5 + (d.localPosition.dy / b2.maxHeight - .5) * size.height / size.width)),
-                    child: Stack(fit: StackFit.expand, children: [
-                      ClipRect(child: FittedBox(fit: BoxFit.cover, child: SizedBox(width: size.height, height: size.width, child: CameraPreview(cam!)))),
-                      FractionallySizedBox(
-                        widthFactor: .7,
-                        heightFactor: .7,
-                        child: pz != null
-                            ? CustomPaint(size: Size.infinite, painter: GuidePainter(widget.n))
-                            : GridView.count(
-                                crossAxisCount: widget.n,
-                                padding: EdgeInsets.zero,
-                                physics: const NeverScrollableScrollPhysics(),
-                                children: List.generate(widget.n * widget.n, (_) => Container(decoration: BoxDecoration(border: Border.all(color: Colors.white))))),
-                      ),
-                      Positioned(top: 6, left: 6, right: 6, child: Center(child: statusChip())),
-                    ]),
-                  ),
-                ),
-              ),
-              SizedBox(
-                height: cubeH,
-                width: double.infinity,
-                child: TweenAnimationBuilder<Offset>(
-                  tween: Tween<Offset>(end: tgt),
-                  duration: const Duration(milliseconds: 900),
-                  curve: Curves.easeInOutCubic,
-                  builder: (ctx, o, _) => CustomPaint(size: Size.infinite, painter: pz != null ? PolyPainter(pz, shown(), o.dx, o.dy) : CubePainter(shown(), o.dx, o.dy, null, widget.n)),
-                ),
-              ),
-              if (maxEv > minEv)
-                Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 16),
-                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                    Row(children: [
-                      Expanded(child: Text('Kecerahan kamera (${ev.toStringAsFixed(1)})', style: const TextStyle(fontWeight: FontWeight.bold))),
-                      TextButton(
-                          onPressed: () {
-                            setState(() => ev = 0);
-                            cam!.setExposureOffset(0);
-                          },
-                          child: const Text('Otomatis')),
-                    ]),
-                    const Text('Geser ke kanan jika gambar gelap, ke kiri jika terlalu terang atau putih (misalnya saat senter menyala).',
-                        style: TextStyle(fontSize: 12, color: Colors.white70)),
-                    Slider(value: ev.clamp(minEv, maxEv).toDouble(), min: minEv, max: maxEv, onChanged: (x) => setState(() => ev = x), onChangeEnd: (x) => cam!.setExposureOffset(x)),
-                  ]),
-                ),
-              Padding(
-                padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
-                child: Row(children: [
-                  Expanded(
-                    child: FilledButton(
-                        onPressed: busy || finishing || done >= nf ? null : shoot,
-                        child: Text(finishing ? 'Memproses...' : 'Ambil foto sisi ${min(done + 1, nf)}')),
-                  ),
-                  if (done > 0 && !finishing)
-                    IconButton(
-                        tooltip: 'Ulangi sisi sebelumnya',
-                        icon: const Icon(Icons.undo),
-                        onPressed: () => setState(() {
-                              slots.removeLast();
-                              goTo();
-                            })),
-                ]),
-              ),
-            ]),
-          );
-        }),
+      appBar: AppBar(
+        title: TabBar(
+          controller: tab,
+          isScrollable: true,
+          tabs: [t(Icons.photo_camera_outlined, 'Kamera'), t(Icons.view_in_ar_outlined, 'Model'), if (cube) t(Icons.grid_view, 'Origami')],
+        ),
+      ),
+      body: TabBarView(
+        controller: tab,
+        physics: const NeverScrollableScrollPhysics(),
+        children: [CameraPane(code: widget.code, onDone: onScanned), modelTab(), if (cube) origamiTab()],
       ),
     );
   }
 }
 
-// ---------- Layar periksa + solusi ----------
-class Review extends StatefulWidget {
-  final List<int> s;
-  const Review(this.s, {super.key});
+// ---------- Layar solusi: Model (animasi 3D) dan Daftar ----------
+class SolutionScreen extends StatefulWidget {
+  final int code;
+  final List<int> start;
+  final List<String> moves;
+  const SolutionScreen({super.key, required this.code, required this.start, required this.moves});
   @override
-  State<Review> createState() => _ReviewState();
+  State<SolutionScreen> createState() => _SolState();
 }
 
-class _ReviewState extends State<Review> {
-  bool busy = false;
-  String message = 'Periksa kubus 3D di atas, lalu tekan Selesaikan.';
-  List<String>? moves;
-  final steps = <List<int>>[];
+class _SolState extends State<SolutionScreen> with TickerProviderStateMixin {
+  late final Geo geo = geoOf(widget.code);
+  late final List<List<int>> states = stepStates(widget.code, widget.start, widget.moves);
+  late final List<int> mvIdx = [for (final m in widget.moves) geo.mv.indexOf(m)];
+  late final TabController tab = TabController(length: 2, vsync: this);
+  late final AnimationController ctl = AnimationController(vsync: this);
+  final strip = ScrollController();
+  int step = 0, cols = 4;
+  bool playing = false, animating = false;
+  double speed = 1.0;
+  late Offset view = defView;
 
-  Future<void> run() async {
-    final s = widget.s;
-    if (List.generate(6, (k) => s.where((v) => v == k).length).any((n) => n != 9)) {
-      setState(() => message = 'Warna tidak terbaca dengan benar. Tekan kembali lalu scan ulang.');
+  int get total => widget.moves.length;
+  Offset get defView => widget.code == 4 ? const Offset(-.785, .62) : const Offset(-.7, .5);
+
+  @override
+  void dispose() {
+    tab.dispose();
+    ctl.dispose();
+    strip.dispose();
+    super.dispose();
+  }
+
+  void scrollStrip() {
+    if (!strip.hasClients) return;
+    strip.animateTo(min(max(0.0, (step - 1) * 118.0), strip.position.maxScrollExtent), duration: const Duration(milliseconds: 250), curve: Curves.easeOut);
+  }
+
+  void runStep() {
+    if (step >= total) {
+      setState(() {
+        playing = false;
+        animating = false;
+      });
       return;
     }
-    setState(() {
-      busy = true;
-      moves = null;
-      message = 'Mencari solusi...';
-    });
-    List<String>? m;
-    try {
-      m = await compute(solve, s.map((v) => faces[v]).join());
-    } catch (_) {}
-    if (!mounted) return;
-    steps
-      ..clear()
-      ..add(List<int>.from(s));
-    for (final x in m ?? <String>[]) {
-      steps.add(applyMove(steps.last, x));
-    }
-    final res = m;
-    setState(() {
-      busy = false;
-      moves = res;
-      message = res == null
-          ? 'Susunan tidak valid. Tekan kembali lalu scan ulang dengan cahaya lebih terang atau senter.'
-          : res.isEmpty
-              ? 'Kubus sudah tersusun.'
-              : 'Solusi ${res.length} langkah. Pegang kubus seperti gambar pertama (putih di atas, hijau di depan) dan jangan ubah posisinya; panah di gambar menunjukkan lapisan dan arah putarannya.\n'
-                  '${res.join('  ')}\n'
-                  'Tanpa tanda = searah jarum jam (dilihat dari sisi itu), \' = berlawanan, 2 = dua kali.';
+    setState(() => animating = true);
+    ctl.duration = Duration(milliseconds: (900 / speed).round());
+    ctl.forward(from: 0).whenComplete(() {
+      if (!mounted) return;
+      setState(() {
+        step++;
+        animating = false;
+      });
+      scrollStrip();
+      if (playing && step < total) {
+        Future.delayed(const Duration(milliseconds: 120), () {
+          if (mounted && playing && !animating) runStep();
+        });
+      } else {
+        setState(() => playing = false);
+      }
     });
   }
 
-  @override
-  Widget build(BuildContext context) {
-    final m = moves;
-    return Scaffold(
-      appBar: AppBar(title: const Text('Hasil scan')),
-      body: ListView(padding: EdgeInsets.fromLTRB(16, 8, 16, 32 + MediaQuery.of(context).padding.bottom), children: [
-        SizedBox(height: 240, child: CustomPaint(size: Size.infinite, painter: CubePainter(toCols(widget.s), -.7, .5))),
-        const SizedBox(height: 8),
-        FilledButton(onPressed: busy ? null : run, child: const Text('Selesaikan')),
-        const SizedBox(height: 16),
-        Text(message, style: const TextStyle(fontSize: 16)),
-        if (m != null && m.isNotEmpty)
-          GridView.count(
-            crossAxisCount: 3,
-            mainAxisSpacing: 4,
-            crossAxisSpacing: 4,
-            shrinkWrap: true,
-            physics: const NeverScrollableScrollPhysics(),
-            children: [
-              for (var i = 0; i <= m.length; i++)
-                Stack(children: [
-                  Positioned.fill(
-                    child: CustomPaint(
-                      size: Size.infinite,
-                      painter: i < m.length
-                          ? CubePainter(toCols(steps[i]), -.7, .5, m[i], 3, .86)
-                          : CubePainter(toCols(steps[i]), -.7, .5, null, 3, .86),
-                    ),
-                  ),
-                  if (i < m.length) Positioned(left: 6, top: 2, child: Text(m[i], style: const TextStyle(color: Colors.white60, fontSize: 15, fontWeight: FontWeight.bold))),
-                ]),
-            ],
-          ),
-      ]),
+  void togglePlay() {
+    if (playing) {
+      setState(() => playing = false);
+      return;
+    }
+    if (step >= total) setState(() => step = 0);
+    setState(() => playing = true);
+    if (!animating) runStep();
+  }
+
+  void next() {
+    setState(() => playing = false);
+    runStep();
+  }
+
+  void prev() {
+    setState(() {
+      playing = false;
+      step--;
+    });
+    scrollStrip();
+  }
+
+  void jump(int i) {
+    if (animating) return;
+    tab.animateTo(0);
+    setState(() {
+      step = i;
+      playing = false;
+    });
+    scrollStrip();
+  }
+
+  Widget thumb(int i, {bool hi = false}) {
+    final mi = i < total ? mvIdx[i] : -1;
+    return GestureDetector(
+      onTap: () => jump(i),
+      child: Container(
+        width: 112,
+        margin: const EdgeInsets.symmetric(horizontal: 3),
+        decoration: BoxDecoration(border: Border.all(color: hi ? const Color(0xFF26A69A) : Colors.transparent, width: 2)),
+        child: CustomPaint(size: Size.infinite, painter: PuzPainter(geo, stateCols(states[i]), defView.dx, defView.dy, zoom: .95, arrow: mi >= 0 ? mi : null)),
+      ),
     );
   }
-}
 
-// ---------- Layar hasil 2x2 ----------
-class Result2 extends StatefulWidget {
-  final List<Object> res;
-  const Result2(this.res, {super.key});
-  @override
-  State<Result2> createState() => _Result2State();
-}
-
-class _Result2State extends State<Result2> {
-  int idx = 0;
-
-  @override
-  Widget build(BuildContext context) {
-    if (widget.res.isEmpty) {
-      return Scaffold(
-        appBar: AppBar(title: const Text('Hasil scan 2x2')),
-        body: const Padding(
-            padding: EdgeInsets.all(16),
-            child: Text('Susunan tidak valid. Tekan kembali lalu scan ulang dengan cahaya yang cukup atau senter, dan pastikan 6 sisi berbeda.',
-                style: TextStyle(fontSize: 16))),
-      );
-    }
-    final total = widget.res.length ~/ 2;
-    final s = List<int>.from(widget.res[idx * 2] as List), m = List<String>.from(widget.res[idx * 2 + 1] as List);
-    final steps = <List<int>>[s];
-    for (final x in m) {
-      steps.add(applyMoveG(steps.last, x, sts2, key2));
-    }
-    return Scaffold(
-      appBar: AppBar(title: const Text('Hasil scan 2x2')),
-      body: ListView(padding: EdgeInsets.fromLTRB(16, 8, 16, 32 + MediaQuery.of(context).padding.bottom), children: [
-        SizedBox(height: 240, child: CustomPaint(size: Size.infinite, painter: CubePainter(toCols(s), -.7, .5, null, 2))),
-        const Text('Putar kubus Anda sampai sama persis dengan gambar di atas (warna sisi atas, depan, dan kanan), lalu ikuti langkah di bawah tanpa mengubah posisinya.',
-            style: TextStyle(fontSize: 16)),
-        if (total > 1)
-          Padding(
-            padding: const EdgeInsets.symmetric(vertical: 8),
-            child: OutlinedButton(
-                onPressed: () => setState(() => idx = (idx + 1) % total),
-                child: Text('Warna tidak sama? Susunan lain (${idx + 1}/$total)')),
+  Widget modelView() {
+    final label = total == 0 ? 'Sudah tersusun!' : (step >= total ? 'Selesai!' : widget.moves[step]);
+    return Column(children: [
+      Padding(
+        padding: const EdgeInsets.only(top: 8),
+        child: Column(children: [
+          Text(label, style: const TextStyle(fontSize: 34, fontWeight: FontWeight.bold)),
+          if (total > 0) Text('Langkah ${min(step + 1, total)} dari $total', style: const TextStyle(color: Colors.white60)),
+        ]),
+      ),
+      Expanded(
+        child: GestureDetector(
+          onPanUpdate: (d) => setState(() => view = Offset(view.dx + d.delta.dx * .01, (view.dy + d.delta.dy * .01).clamp(-1.45, 1.45).toDouble())),
+          child: AnimatedBuilder(
+            animation: ctl,
+            builder: (_, __) {
+              final mi = step < total ? mvIdx[step] : -1;
+              return CustomPaint(
+                size: Size.infinite,
+                painter: PuzPainter(geo, stateCols(states[step]), view.dx, view.dy,
+                    anim: animating && mi >= 0 ? mi : null, prog: Curves.easeInOut.transform(ctl.value), arrow: !animating && mi >= 0 ? mi : null),
+              );
+            },
           ),
-        Text(
-            m.isEmpty
-                ? 'Kubus sudah tersusun.'
-                : 'Solusi ${m.length} langkah:\n'
-                    '${m.join('  ')}\n'
-                    'Tanpa tanda = searah jarum jam (dilihat dari sisi itu), \' = berlawanan, 2 = dua kali.',
-            style: const TextStyle(fontSize: 16)),
-        if (m.isNotEmpty)
-          GridView.count(
-            crossAxisCount: 3,
-            mainAxisSpacing: 4,
-            crossAxisSpacing: 4,
-            shrinkWrap: true,
-            physics: const NeverScrollableScrollPhysics(),
-            children: [
-              for (var i = 0; i <= m.length; i++)
-                Stack(children: [
-                  Positioned.fill(
-                    child: CustomPaint(
-                      size: Size.infinite,
-                      painter: i < m.length ? CubePainter(toCols(steps[i]), -.7, .5, m[i], 2, .86) : CubePainter(toCols(steps[i]), -.7, .5, null, 2, .86),
-                    ),
-                  ),
-                  if (i < m.length) Positioned(left: 6, top: 2, child: Text(m[i], style: const TextStyle(color: Colors.white60, fontSize: 15, fontWeight: FontWeight.bold))),
-                ]),
-            ],
+        ),
+      ),
+      Padding(
+        padding: const EdgeInsets.fromLTRB(12, 4, 12, 4),
+        child: Row(children: [
+          InkWell(
+            onTap: togglePlay,
+            child: Container(
+              width: 44,
+              height: 44,
+              decoration: BoxDecoration(color: lav, borderRadius: BorderRadius.circular(8)),
+              child: Icon(playing ? Icons.pause : Icons.play_arrow, color: const Color(0xFF381E72)),
+            ),
           ),
-      ]),
-    );
+          const SizedBox(width: 12),
+          const Text('kecepatan:'),
+          const SizedBox(width: 6),
+          DropdownButton<double>(
+            value: speed,
+            underline: const SizedBox.shrink(),
+            items: [for (final s in const [.5, 1.0, 2.0, 4.0]) DropdownMenuItem<double>(value: s, child: Text('×$s'))],
+            onChanged: (v) {
+              if (v != null) setState(() => speed = v);
+            },
+          ),
+          const Spacer(),
+          IconButton(onPressed: animating || step == 0 ? null : prev, icon: const Icon(Icons.chevron_left)),
+          FilledButton.tonal(
+            onPressed: animating || step >= total ? null : next,
+            style: FilledButton.styleFrom(minimumSize: const Size(96, 48)),
+            child: const Icon(Icons.chevron_right, size: 30),
+          ),
+        ]),
+      ),
+      SizedBox(
+        height: 120,
+        child: ListView.builder(
+          controller: strip,
+          scrollDirection: Axis.horizontal,
+          padding: const EdgeInsets.symmetric(horizontal: 8),
+          itemCount: total + 1,
+          itemBuilder: (ctx, i) => thumb(i, hi: i == step),
+        ),
+      ),
+      const SizedBox(height: 8),
+    ]);
   }
-}
 
-const pyrCols = <Color>[Colors.red, Colors.green, Colors.blue, Colors.yellow];
-
-// ---------- Layar hasil Pyraminx dan Skewb ----------
-class ResultP extends StatefulWidget {
-  final Puz p;
-  final List<Object> res;
-  const ResultP(this.p, this.res, {super.key});
-  @override
-  State<ResultP> createState() => _ResultPState();
-}
-
-class _ResultPState extends State<ResultP> {
-  int idx = 0;
+  Widget listView() => Column(children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
+          child: Row(children: [
+            const Spacer(),
+            DropdownButton<int>(
+              value: cols,
+              underline: const SizedBox.shrink(),
+              items: [for (final c in const [2, 3, 4, 5]) DropdownMenuItem<int>(value: c, child: Text('$c×'))],
+              onChanged: (v) {
+                if (v != null) setState(() => cols = v);
+              },
+            ),
+          ]),
+        ),
+        Expanded(
+          child: GridView.builder(
+            padding: const EdgeInsets.all(8),
+            gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(crossAxisCount: cols),
+            itemCount: total + 1,
+            itemBuilder: (ctx, i) => Stack(children: [
+              Positioned.fill(child: thumb(i)),
+              Positioned(left: 6, top: 2, child: Text(i < total ? '${i + 1}. ${widget.moves[i]}' : 'Selesai', style: const TextStyle(color: Colors.white60, fontSize: 12))),
+            ]),
+          ),
+        ),
+      ]);
 
   @override
   Widget build(BuildContext context) {
-    final p = widget.p, isPyr = identical(p, puzP), title = isPyr ? 'Hasil scan Pyraminx' : 'Hasil scan Skewb';
-    if (widget.res.length < 3) {
-      return Scaffold(
-        appBar: AppBar(title: Text(title)),
-        body: const Padding(
-            padding: EdgeInsets.all(16),
-            child: Text('Susunan tidak valid. Tekan kembali lalu scan ulang dengan cahaya yang cukup atau senter, dan pastikan semua sisi berbeda.',
-                style: TextStyle(fontSize: 16))),
-      );
-    }
-    final pal = List<int>.from(widget.res[0] as List), total = (widget.res.length - 1) ~/ 2;
-    final s = List<int>.from(widget.res[1 + idx * 2] as List), m = List<String>.from(widget.res[2 + idx * 2] as List);
-    final steps = <List<int>>[s];
-    for (final x in m) {
-      steps.add(p.apply(steps.last, p.mv.indexOf(x)));
-    }
-    final yaw = isPyr ? -.785 : -.7, pitch = isPyr ? .62 : .5;
-    final legend = isPyr
-        ? "Huruf besar (U, L, R, B) = putar dua lapisan di sudut itu searah jarum jam (dilihat dari sudut tersebut), tanda petik = berlawanan, huruf kecil = hanya ujungnya."
-        : "Huruf (U, L, R, B) = putar separuh puzzle di sudut itu 120 derajat searah jarum jam (dilihat dari sudut tersebut), tanda petik = berlawanan.";
+    Tab t(IconData i, String s) => Tab(child: Row(mainAxisSize: MainAxisSize.min, children: [Icon(i, size: 20), const SizedBox(width: 6), Text(s)]));
     return Scaffold(
-      appBar: AppBar(title: Text(title)),
-      body: ListView(padding: EdgeInsets.fromLTRB(16, 8, 16, 32 + MediaQuery.of(context).padding.bottom), children: [
-        SizedBox(height: 240, child: CustomPaint(size: Size.infinite, painter: PolyPainter(p, palCols(s, pal), yaw, pitch))),
-        const Text('Putar puzzle Anda sampai sama dengan gambar di atas (warna dan huruf sudut), lalu ikuti langkah di bawah tanpa mengubah posisinya.',
-            style: TextStyle(fontSize: 16)),
-        if (total > 1)
-          Padding(
-            padding: const EdgeInsets.symmetric(vertical: 8),
-            child: OutlinedButton(
-                onPressed: () => setState(() => idx = (idx + 1) % total),
-                child: Text('Warna tidak sama? Susunan lain (${idx + 1}/$total)')),
-          ),
-        Text(
-            m.isEmpty ? 'Puzzle sudah tersusun.' : 'Solusi ${m.length} langkah:\n${m.join('  ')}\n$legend',
-            style: const TextStyle(fontSize: 16)),
-        if (m.isNotEmpty)
-          GridView.count(
-            crossAxisCount: 3,
-            mainAxisSpacing: 4,
-            crossAxisSpacing: 4,
-            shrinkWrap: true,
-            physics: const NeverScrollableScrollPhysics(),
-            children: [
-              for (var i = 0; i <= m.length; i++)
-                Stack(children: [
-                  Positioned.fill(
-                    child: CustomPaint(
-                      size: Size.infinite,
-                      painter: i < m.length
-                          ? PolyPainter(p, palCols(steps[i], pal), yaw, pitch, p.mv.indexOf(m[i]), .86)
-                          : PolyPainter(p, palCols(steps[i], pal), yaw, pitch, null, .86),
-                    ),
-                  ),
-                  if (i < m.length) Positioned(left: 6, top: 2, child: Text(m[i], style: const TextStyle(color: Colors.white60, fontSize: 15, fontWeight: FontWeight.bold))),
-                ]),
-            ],
-          ),
-      ]),
+      appBar: AppBar(title: TabBar(controller: tab, tabs: [t(Icons.play_arrow, 'Model'), t(Icons.list, 'Daftar')])),
+      body: TabBarView(controller: tab, physics: const NeverScrollableScrollPhysics(), children: [modelView(), listView()]),
     );
   }
 }
 
 // ---------- Beranda ----------
-class Home extends StatefulWidget {
-  const Home({super.key});
+class LogoMark extends StatelessWidget {
+  final double size;
+  const LogoMark(this.size, {super.key});
   @override
-  State<Home> createState() => _HomeState();
+  Widget build(BuildContext context) => SizedBox(
+        width: size,
+        height: size,
+        child: CustomPaint(painter: PuzPainter(geo3, [for (var i = 0; i < 54; i++) defPal[i ~/ 9]], -.7, .5)),
+      );
 }
 
-class _HomeState extends State<Home> with SingleTickerProviderStateMixin {
-  late final AnimationController ctl = AnimationController(vsync: this, duration: const Duration(seconds: 14))..repeat();
-  final c3 = toCols([for (var i = 0; i < 54; i++) i ~/ 9]);
-  final c2 = toCols([for (var i = 0; i < 24; i++) i ~/ 4]);
-  final cp = <Color?>[for (var i = 0; i < 36; i++) pyrCols[i ~/ 9]];
-  final ck = <Color?>[for (var i = 0; i < 30; i++) colors[i ~/ 5]];
-
+class HomeScreen extends StatefulWidget {
+  const HomeScreen({super.key});
   @override
-  void dispose() {
-    ctl.dispose();
-    super.dispose();
+  State<HomeScreen> createState() => _HomeState();
+}
+
+class _HomeState extends State<HomeScreen> {
+  int tab = 0;
+  final b223 = geoBox(2, 2, 3), b321 = geoBox(3, 2, 1), b332 = geoBox(3, 3, 2), b666 = geoBox(6, 6, 6), b444 = geoBox(4, 4, 4), b555 = geoBox(5, 5, 5);
+  final c3 = <Color?>[for (var i = 0; i < 54; i++) defPal[i ~/ 9]];
+  final c2 = <Color?>[for (var i = 0; i < 24; i++) defPal[i ~/ 4]];
+  final cp = <Color?>[for (var i = 0; i < 36; i++) defPal[const [1, 2, 5, 3][i ~/ 9]]];
+  final ck = <Color?>[for (var i = 0; i < 30; i++) defPal[i ~/ 5]];
+
+  void open(int code) => Navigator.push(context, MaterialPageRoute(builder: (_) => PuzzleScreen(code: code)));
+
+  Widget card(String label, Geo g, List<Color?> cols, {bool on = true, String? sub, Offset v = const Offset(-.7, .5), int code = 0, double zoom = 1.0}) {
+    final body = Column(children: [
+      Expanded(child: CustomPaint(size: Size.infinite, painter: PuzPainter(g, cols, v.dx, v.dy, zoom: zoom))),
+      Text(label, style: TextStyle(fontSize: 16, color: on ? Colors.white70 : Colors.white38)),
+      if (sub != null) Text(sub, style: const TextStyle(fontSize: 13, color: Colors.white38)),
+      const SizedBox(height: 6),
+    ]);
+    return InkWell(
+      borderRadius: BorderRadius.circular(12),
+      onTap: on ? () => open(code) : () => ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Jenis ini belum tersedia. Segera hadir.'))),
+      child: Opacity(opacity: on ? 1 : .45, child: body),
+    );
   }
 
-  Widget cube(CustomPainter Function(double yaw) make, double h) => SizedBox(
-        width: h,
-        height: h,
-        child: AnimatedBuilder(
-          animation: ctl,
-          builder: (_, __) => CustomPaint(size: Size.infinite, painter: make(-.7 + ctl.value * 2 * pi)),
+  Widget kubusTab() => Column(children: [
+        SizedBox(
+          height: 140,
+          child: Row(children: [
+            Expanded(child: card('2×2×3', b223.$1, b223.$2, on: false)),
+            Expanded(child: card('3×2×1', b321.$1, b321.$2, on: false)),
+            Expanded(child: card('3×3×2', b332.$1, b332.$2, on: false)),
+          ]),
         ),
-      );
+        SizedBox(
+          height: 300,
+          child: Row(children: [
+            Expanded(flex: 3, child: card('Kubus Rubik', geo3, c3, sub: '3×3×3', code: 3, zoom: 1.15)),
+            Expanded(flex: 2, child: card('6×6×6', b666.$1, b666.$2, on: false)),
+          ]),
+        ),
+        SizedBox(
+          height: 150,
+          child: Row(children: [
+            Expanded(child: card('2×2×2', geo2, c2, code: 2)),
+            Expanded(child: card('4×4×4', b444.$1, b444.$2, on: false)),
+            Expanded(child: card('5×5×5', b555.$1, b555.$2, on: false)),
+          ]),
+        ),
+      ]);
 
-  Widget option(String title, String sub, CustomPainter Function(double yaw) make, int n) => Card(
-        clipBehavior: Clip.antiAlias,
-        child: InkWell(
-          onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => Scan(n: n))),
-          child: Padding(
-            padding: const EdgeInsets.all(12),
-            child: Row(children: [
-              cube(make, 90),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  Text(title, style: const TextStyle(fontSize: 20, fontWeight: FontWeight.bold)),
-                  const SizedBox(height: 4),
-                  Text(sub),
-                ]),
-              ),
-              const Icon(Icons.chevron_right),
-            ]),
-          ),
+  Widget lainTab() => Column(children: [
+        SizedBox(height: 340, child: card('Pyraminx', geoPyr, cp, code: 4, v: const Offset(-.785, .62), zoom: 1.1)),
+        SizedBox(
+          height: 170,
+          child: Row(children: [
+            Expanded(child: card('Skewb', geoSk, ck, code: 5)),
+            const Expanded(child: SizedBox()),
+            const Expanded(child: SizedBox()),
+          ]),
         ),
-      );
+      ]);
 
   @override
   Widget build(BuildContext context) => Scaffold(
         body: SafeArea(
-          child: ListView(padding: const EdgeInsets.all(16), children: [
-            const SizedBox(height: 8),
-            Center(child: cube((y) => CubePainter(c3, y, .5, null, 3), 200)),
-            const SizedBox(height: 8),
-            const Text('Kubus Pintar', textAlign: TextAlign.center, style: TextStyle(fontSize: 28, fontWeight: FontWeight.bold)),
-            const SizedBox(height: 4),
-            const Text('Scan puzzle dengan kamera, lihat langkah penyelesaiannya.', textAlign: TextAlign.center),
-            const SizedBox(height: 20),
-            option('Kubus 3x3', 'Scan 6 sisi', (y) => CubePainter(c3, y, .5, null, 3), 3),
-            option('Kubus 2x2', 'Scan 6 sisi', (y) => CubePainter(c2, y, .5, null, 2), 2),
-            option('Pyraminx', 'Scan 4 sisi', (y) => PolyPainter(puzP, cp, y, .5), 4),
-            option('Skewb', 'Scan 6 sisi', (y) => PolyPainter(puzS, ck, y, .5), 5),
+          child: Column(children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
+              child: Row(children: [
+                const LogoMark(44),
+                const SizedBox(width: 12),
+                const Text('Kubus Pintar', style: TextStyle(fontSize: 26, fontWeight: FontWeight.bold, letterSpacing: .5)),
+              ]),
+            ),
+            Expanded(child: SingleChildScrollView(padding: const EdgeInsets.symmetric(horizontal: 12), child: tab == 0 ? kubusTab() : lainTab())),
           ]),
         ),
+        bottomNavigationBar: NavigationBar(
+          selectedIndex: tab,
+          onDestinationSelected: (i) => setState(() => tab = i),
+          destinations: const [
+            NavigationDestination(icon: Icon(Icons.view_in_ar_outlined), selectedIcon: Icon(Icons.view_in_ar), label: 'Kubus'),
+            NavigationDestination(icon: Icon(Icons.change_history_outlined), selectedIcon: Icon(Icons.change_history), label: 'Teka-teki lainnya'),
+          ],
+        ),
+      );
+}
+
+void main() => runApp(const KubusApp());
+
+class KubusApp extends StatelessWidget {
+  const KubusApp({super.key});
+  @override
+  Widget build(BuildContext context) => MaterialApp(
+        title: 'Kubus Pintar',
+        debugShowCheckedModeBanner: false,
+        theme: ThemeData(
+          useMaterial3: true,
+          brightness: Brightness.dark,
+          colorScheme: ColorScheme.fromSeed(seedColor: lav, brightness: Brightness.dark),
+          scaffoldBackgroundColor: bgDark,
+          appBarTheme: const AppBarTheme(backgroundColor: bgDark, surfaceTintColor: Colors.transparent),
+        ),
+        home: const HomeScreen(),
       );
 }
