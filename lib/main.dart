@@ -1130,6 +1130,467 @@ List<double> cellColor(img.Image im, double cx, double cy, double h) {
 (List<List<double>>, double) scanP(Uint8List b) => scanPoly(b, puzP.pts, .035, true);
 (List<List<double>>, double) scanK(Uint8List b) => scanPoly(b, puzS.pts, .05, false);
 
+// ---------- Kubus 4x4 ----------
+St mk4(int f, int i) {
+  final r = i ~/ 4, c = i % 4, tc = 2 * c - 3, tr = 2 * r - 3;
+  switch (f) {
+    case 0:
+      return St([tc, 3, tr], [0, 1, 0]);
+    case 1:
+      return St([3, -tr, -tc], [1, 0, 0]);
+    case 2:
+      return St([tc, -tr, 3], [0, 0, 1]);
+    case 3:
+      return St([tc, -3, -tr], [0, -1, 0]);
+    case 4:
+      return St([-3, -tr, tc], [-1, 0, 0]);
+    default:
+      return St([-tc, -tr, -3], [0, 0, -1]);
+  }
+}
+
+final List<St> st4 = [for (var i = 0; i < 96; i++) mk4(i ~/ 16, i % 16)];
+final Map<String, int> key4 = {for (var i = 0; i < 96; i++) '${st4[i].p}${st4[i].n}': i};
+
+/// 0 = sudut, 1 = wing (sisi), 2 = pusat
+int kind4(int i) {
+  final r = (i % 16) ~/ 4, c = i % 4, a = r == 0 || r == 3, b = c == 0 || c == 3;
+  return a && b ? 0 : (a || b ? 1 : 2);
+}
+
+List<int> comp(List<int> x, List<int> y) => [for (var j = 0; j < x.length; j++) x[y[j]]];
+List<int> app4(List<int> s, List<int> pm) => [for (var j = 0; j < s.length; j++) s[pm[j]]];
+
+/// 36 gerakan: indeks = (sumbu*4 + lapisan)*3 + (putaran-1); putaran = kelipatan -90 derajat pada sumbu positif.
+final List<List<int>> mv4 = () {
+  final out = <List<int>>[];
+  for (var a = 0; a < 3; a++) {
+    for (var j = 0; j < 4; j++) {
+      final q = List<int>.generate(96, (i) => i);
+      for (var i = 0; i < 96; i++) {
+        if (st4[i].p[a] != 2 * j - 3) continue;
+        q[key4['${rot(st4[i].p, a)}${rot(st4[i].n, a)}']!] = i;
+      }
+      var cur = q;
+      out.add(cur);
+      cur = comp(cur, q);
+      out.add(cur);
+      cur = comp(cur, q);
+      out.add(cur);
+    }
+  }
+  return out;
+}();
+
+int inv4(int m) => m ~/ 3 * 3 + (2 - m % 3);
+int mi4(int a, int j, int t) => (a * 4 + j) * 3 + t - 1;
+
+List<int> seqPerm4(List<int> seq) {
+  var p = mv4[seq[0]];
+  for (var i = 1; i < seq.length; i++) {
+    p = comp(p, mv4[seq[i]]);
+  }
+  return p;
+}
+
+String name4(int a, int j, int t) {
+  final pos = j >= 2, f = pos ? 'RUF'[a] : 'LDB'[a], depth = pos ? 4 - j : j + 1;
+  final suf = t == 2 ? '2' : ((t == 1) == pos ? '' : "'");
+  return (depth > 1 ? '$depth' : '') + f + suf;
+}
+
+List<int> parseAlg4(String alg) {
+  final out = <int>[];
+  for (final tok in alg.split(' ')) {
+    final lower = tok[0] == tok[0].toLowerCase(), f = 'RLUDFB'.indexOf(tok[0].toUpperCase());
+    final a = const [0, 0, 1, 1, 2, 2][f], pos = f % 2 == 0, q0 = pos ? 1 : 3, suf = tok.substring(1);
+    final q = suf == "'" ? (4 - q0) % 4 : (suf == '2' ? 2 : q0);
+    final layers = lower ? (pos ? [3, 2] : [0, 1]) : [pos ? 3 : 0];
+    for (final j in layers) {
+      out.add(mi4(a, j, q));
+    }
+  }
+  return out;
+}
+
+int outer4(String m) {
+  final f = 'RLUDFB'.indexOf(m[0]), a = const [0, 0, 1, 1, 2, 2][f], j = f % 2 == 0 ? 3 : 0, t0 = f % 2 == 0 ? 1 : 3;
+  return mi4(a, j, m.length == 1 ? t0 : (m[1] == '2' ? 2 : 4 - t0));
+}
+
+final List<int> cs4 = [for (var i = 0; i < 96; i++) if (kind4(i) == 2) i];
+final List<int> fix4 = [for (var i = 0; i < 96; i++) if (st4[i].p.every((e) => e == -3)) i];
+
+final List<List<int>> corn4raw = () {
+  final g = <String, List<int>>{};
+  for (var i = 0; i < 96; i++) {
+    if (kind4(i) == 0) g.putIfAbsent('${st4[i].p}', () => <int>[]).add(i);
+  }
+  return g.values.toList();
+}();
+
+final List<List<int>> wing4 = () {
+  final g = <String, List<int>>{};
+  for (var i = 0; i < 96; i++) {
+    if (kind4(i) == 1) g.putIfAbsent('${st4[i].p}', () => <int>[]).add(i);
+  }
+  return g.values.toList();
+}();
+
+/// Lokasi sisi: tiap lokasi berisi dua wing, tiap wing [stiker sisi kecil, stiker sisi besar].
+final List<List<int>> wl4 = () {
+  final loc = <String, List<int>>{};
+  for (final w0 in wing4) {
+    final w = List<int>.from(w0)..sort((a, b) => (a ~/ 16).compareTo(b ~/ 16));
+    loc.putIfAbsent('${w[0] ~/ 16},${w[1] ~/ 16}', () => <int>[]).addAll(w);
+  }
+  return loc.values.toList();
+}();
+
+int paired4(List<int> s) {
+  var n = 0;
+  for (final l in wl4) {
+    if (s[l[0]] == s[l[2]] && s[l[1]] == s[l[3]]) n++;
+  }
+  return n;
+}
+
+/// Letak stiker 4x4 yang dibaca untuk tiap stiker 3x3 (sudut, satu wing per sisi, satu pusat per sisi).
+final List<int> map3idx = () {
+  final locW = <String, List<int>>{};
+  for (final w0 in wing4) {
+    final w = List<int>.from(w0)..sort((a, b) => (a ~/ 16).compareTo(b ~/ 16));
+    locW.putIfAbsent('${w[0] ~/ 16},${w[1] ~/ 16}', () => w);
+  }
+  final out = List.filled(54, 0);
+  for (var k = 0; k < 54; k++) {
+    final f = k ~/ 9, r = (k % 9) ~/ 3, c = k % 3, s3 = sts[k];
+    if ((r == 0 || r == 2) && (c == 0 || c == 2)) {
+      out[k] = f * 16 + (r == 0 ? 0 : 3) * 4 + (c == 0 ? 0 : 3);
+    } else if (r == 1 && c == 1) {
+      out[k] = f * 16 + 5;
+    } else {
+      final ax = axisOf(s3.n);
+      var ax2 = 0;
+      for (var a = 0; a < 3; a++) {
+        if (a != ax && s3.p[a] != 0) ax2 = a;
+      }
+      final fb = [for (var q = 0; q < 6; q++) if (st4[q * 16].n[ax2] == s3.p[ax2]) q][0];
+      final w = locW['${min(f, fb)},${max(f, fb)}']!;
+      out[k] = w.firstWhere((i) => i ~/ 16 == f);
+    }
+  }
+  return out;
+}();
+
+final Puz puzN = buildCube4();
+
+final List<List<int>> corn4 = [for (final g in corn4raw) ccwOrder(puzN, g, vcen([for (final i in g) puzN.cen[i]]))];
+final List<int> fr4 = [for (var i = 0; i < 16; i++) 4 * (3 - i % 4) + i ~/ 4];
+
+Puz buildCube4() {
+  final p = Puz(6, 16);
+  p.rad = 2 * sqrt(3.0);
+  for (var i = 0; i < 96; i++) {
+    final s = st4[i], ax = axisOf(s.n), t1 = (ax + 1) % 3, t2 = (ax + 2) % 3;
+    final ctr = [for (var k = 0; k < 3; k++) s.p[k] / 2 + s.n[k] * .5];
+    List<double> v(double a, double b) {
+      final q = List<double>.from(ctr);
+      q[t1] += a;
+      q[t2] += b;
+      return q;
+    }
+
+    p.poly.add([v(-.46, -.46), v(.46, -.46), v(.46, .46), v(-.46, .46)]);
+    p.cen.add(ctr);
+    p.nor.add([for (final e in s.n) e.toDouble()]);
+    p.face.add(i ~/ 16);
+    if (i < 16) p.pts.add(Offset((i % 4 + .5) / 4, (i ~/ 4 + .5) / 4));
+  }
+  for (var f = 0; f < 6; f++) {
+    final n0 = st4[f * 16].n, ax = axisOf(n0), t1 = (ax + 1) % 3, t2 = (ax + 2) % 3;
+    List<double> vv(double a, double b) {
+      final q = [for (final e in n0) e * 2.0];
+      q[t1] += a;
+      q[t2] += b;
+      return q;
+    }
+
+    p.outline.add([vv(-2, -2), vv(2, -2), vv(2, 2), vv(-2, 2)]);
+  }
+  for (var a = 0; a < 3; a++) {
+    for (var j = 0; j < 4; j++) {
+      for (var t = 1; t <= 3; t++) {
+        p.mv.add(name4(a, j, t));
+        p.perm.add(mv4[mi4(a, j, t)]);
+        p.axis.add([for (var k = 0; k < 3; k++) k == a ? 1.0 : 0.0]);
+        p.dir.add(t == 3 ? 1 : -1);
+        p.movers.add([for (var i = 0; i < 96; i++) if (st4[i].p[a] == 2 * j - 3) i]);
+        p.grp.add(a * 4 + j);
+      }
+    }
+  }
+  return p;
+}
+
+class Mac {
+  final List<int> seq, perm;
+  Mac(this.seq, this.perm);
+}
+
+class Libs {
+  final cen = <Mac>[], edge = <Mac>[], extra = <Mac>[];
+  final cyc = <List<int>>[];
+}
+
+void addCand(List<int> seq, List<int> p, Map<String, Mac> cm, Map<String, Mac> em, List<bool> isC) {
+  for (final j in fix4) {
+    if (p[j] != j) return;
+  }
+  final sup = <int>[];
+  var nChanged = 0, bad = false;
+  for (var j = 0; j < 96; j++) {
+    if (p[j] == j) continue;
+    nChanged++;
+    if (isC[j]) {
+      sup.add(j);
+      if (!isC[p[j]]) bad = true;
+    }
+  }
+  if (sup.length == 3 && !bad) {
+    final k = sup.map((j) => '$j>${p[j]}').join(',');
+    final old = cm[k];
+    if (old == null || old.seq.length > seq.length) cm[k] = Mac(seq, p);
+  }
+  if (sup.isEmpty && nChanged > 0 && nChanged <= 14) {
+    final k = p.join(',');
+    final old = em[k];
+    if (old == null || old.seq.length > seq.length) em[k] = Mac(seq, p);
+  }
+}
+
+Libs buildLibs() {
+  final lib = Libs(), isC = List.filled(96, false);
+  for (final i in cs4) {
+    isC[i] = true;
+  }
+  final all = List<int>.generate(36, (i) => i), cm = <String, Mac>{}, em = <String, Mac>{};
+  for (final s in all) {
+    for (final y in all) {
+      if (y ~/ 3 == s ~/ 3) continue;
+      for (final z in all) {
+        if (z ~/ 3 == y ~/ 3) continue;
+        final seq = [s, y, inv4(s), z, s, inv4(y), inv4(s), inv4(z)];
+        addCand(seq, seqPerm4(seq), cm, em, isC);
+      }
+    }
+  }
+  for (final b in cm.values.toList()) {
+    for (final s in all) {
+      addCand([s, ...b.seq, inv4(s)], comp(comp(mv4[s], b.perm), mv4[inv4(s)]), cm, em, isC);
+    }
+  }
+  for (final b in em.values.toList()) {
+    for (final s in all) {
+      addCand([s, ...b.seq, inv4(s)], comp(comp(mv4[s], b.perm), mv4[inv4(s)]), cm, em, isC);
+    }
+  }
+  lib.cen.addAll(cm.values);
+  lib.edge.addAll(em.values);
+  for (final m in lib.cen) {
+    lib.cyc.add([for (var j = 0; j < 96; j++) if (m.perm[j] != j && isC[j]) ...[j, m.perm[j]]]);
+  }
+  final ex = <String, Mac>{};
+  for (final seq in [pllSeq, ollSeq]) {
+    final p = seqPerm4(seq);
+    ex[p.join(',')] = Mac(seq, p);
+    for (final s in all) {
+      final sq = [s, ...seq, inv4(s)], q = seqPerm4(sq);
+      var ok = true;
+      for (final j in cs4) {
+        if (q[j] ~/ 16 != j ~/ 16 || kind4(q[j]) != 2) {
+          ok = false;
+          break;
+        }
+      }
+      if (!ok) continue;
+      final k = q.join(','), old = ex[k];
+      if (old == null || old.seq.length > sq.length) ex[k] = Mac(sq, q);
+    }
+  }
+  lib.extra.addAll(ex.values);
+  lib.extra.sort((a, b) => a.seq.length.compareTo(b.seq.length));
+  return lib;
+}
+
+final List<int> pllSeq = [mi4(0, 1, 2), mi4(1, 0, 2), mi4(0, 1, 2), mi4(1, 0, 2), mi4(1, 1, 2), mi4(0, 1, 2), mi4(1, 1, 2)];
+final List<int> ollSeq = parseAlg4("r2 B2 U2 l U2 r' U2 r U2 F2 r F2 l' B2 r2");
+final Libs libs = buildLibs();
+
+(List<int>, List<int>)? solveCenters4(List<int> st0, List<int> goal) {
+  var st = st0;
+  final out = <int>[];
+  for (var it = 0; it < 200; it++) {
+    var anyBad = false;
+    for (final j in cs4) {
+      if (st[j] != goal[j ~/ 16]) {
+        anyBad = true;
+        break;
+      }
+    }
+    if (!anyBad) return (out, st);
+    Mac? best;
+    var bg = 0;
+    for (var mi = 0; mi < libs.cen.length; mi++) {
+      final cy = libs.cyc[mi];
+      var gain = 0;
+      for (var k = 0; k < 3; k++) {
+        final j = cy[2 * k], src = cy[2 * k + 1];
+        gain += (st[src] == goal[j ~/ 16] ? 1 : 0) - (st[j] == goal[j ~/ 16] ? 1 : 0);
+      }
+      if (gain <= 0) continue;
+      final m = libs.cen[mi];
+      if (best == null || gain > bg || (gain == bg && m.seq.length < best.seq.length)) {
+        best = m;
+        bg = gain;
+      }
+    }
+    if (best == null) return null;
+    out.addAll(best.seq);
+    st = app4(st, best.perm);
+  }
+  return null;
+}
+
+(List<int>, List<int>, int) greedyEdges(List<int> st0, List<Mac> items, int maxit) {
+  var cur = st0, sc = paired4(cur);
+  final out = <int>[];
+  for (var it = 0; it < maxit && sc < 12; it++) {
+    Mac? best;
+    List<int>? bst;
+    var bs = 0;
+    for (final m in items) {
+      final ns = app4(cur, m.perm), s2 = paired4(ns);
+      if (s2 <= sc) continue;
+      if (best == null || s2 > bs || (s2 == bs && m.seq.length < best.seq.length)) {
+        best = m;
+        bs = s2;
+        bst = ns;
+      }
+    }
+    if (best == null) break;
+    out.addAll(best.seq);
+    cur = bst!;
+    sc = bs;
+  }
+  return (out, cur, sc);
+}
+
+/// Warna tiap sisi pada keadaan selesai, diturunkan dari sudut kiri-bawah-belakang; null jika tidak konsisten.
+List<int>? scheme4(List<int> s) {
+  final d = <int, int>{for (final i in fix4) i ~/ 16: s[i]};
+  final adj = List.generate(6, (_) => <int>{});
+  for (final g in corn4) {
+    for (final a in g) {
+      for (final b in g) {
+        if (s[a] != s[b]) adj[s[a]].add(s[b]);
+      }
+    }
+  }
+  int opp(int x) {
+    final r = [for (var y = 0; y < 6; y++) if (y != x && !adj[x].contains(y)) y];
+    return r.length == 1 ? r[0] : -1;
+  }
+
+  final g = [opp(d[3]!), opp(d[4]!), opp(d[5]!), d[3]!, d[4]!, d[5]!];
+  return g.contains(-1) || g.toSet().length < 6 ? null : g;
+}
+
+/// Hasil: [semua langkah (indeks gerakan), jumlah langkah per tahap: pusat, sisi, paritas, 3x3] atau null.
+List<Object>? solve4(List<int> s0) {
+  final goal = scheme4(s0);
+  if (goal == null) return null;
+  final c = solveCenters4(s0, goal);
+  if (c == null) return null;
+  final items = [...libs.edge, ...libs.extra], e = greedyEdges(c.$2, items, 80);
+  var st = e.$2;
+  final eMoves = <int>[...e.$1];
+  if (e.$3 < 12) {
+    var done = false;
+    for (final x in libs.extra) {
+      final r = greedyEdges(app4(e.$2, x.perm), items, 60);
+      if (r.$3 == 12) {
+        eMoves
+          ..addAll(x.seq)
+          ..addAll(r.$1);
+        st = r.$2;
+        done = true;
+        break;
+      }
+    }
+    if (!done) return null;
+  }
+  for (final v in [<int>[], ollSeq, pllSeq, [...ollSeq, ...pllSeq]]) {
+    var t = st;
+    for (final m in v) {
+      t = app4(t, mv4[m]);
+    }
+    final s3 = [for (var k = 0; k < 54; k++) goal.indexOf(t[map3idx[k]])];
+    if (s3.contains(-1)) continue;
+    List<String>? sol;
+    try {
+      sol = solve([for (final x in s3) faces[x]].join());
+    } catch (_) {
+      sol = null;
+    }
+    if (sol == null) continue;
+    final tail = [for (final m in sol) outer4(m)];
+    return <Object>[
+      [...c.$1, ...eMoves, ...v, ...tail],
+      [c.$1.length, eMoves.length, v.length, tail.length]
+    ];
+  }
+  return null;
+}
+
+bool valid4(List<int> s) {
+  final cnt = List.filled(6, 0);
+  for (final i in cs4) {
+    cnt[s[i]]++;
+  }
+  if (cnt.any((x) => x != 4)) return false;
+  final tri = <List<int>>[];
+  for (final g in corn4) {
+    final t = [for (final i in g) s[i]];
+    if (t[0] == t[1] || t[1] == t[2] || t[0] == t[2]) return false;
+    tri.add(t);
+  }
+  var pairs = 0;
+  for (var i = 0; i < 8; i++) {
+    for (var j = i + 1; j < 8; j++) {
+      final com = [for (final x in tri[i]) if (tri[j].contains(x)) x];
+      if (com.length == 3) return false;
+      if (com.length == 2) {
+        pairs++;
+        final a = com[0], b = com[1];
+        final s1 = tri[i][(tri[i].indexOf(a) + 1) % 3] == b, s2 = tri[j][(tri[j].indexOf(a) + 1) % 3] == b;
+        if (s1 == s2) return false;
+      }
+    }
+  }
+  if (pairs != 12) return false;
+  final pc = <int, int>{};
+  for (final g in wing4) {
+    final a = s[g[0]], b = s[g[1]];
+    if (a == b) return false;
+    final k = min(a, b) * 6 + max(a, b);
+    pc[k] = (pc[k] ?? 0) + 1;
+  }
+  return pc.length == 12 && pc.values.every((v) => v == 2);
+}
+
+(List<List<double>>, double) scanCube4(Uint8List b) => scanPoly(b, puzN.pts, .03, false);
+
 // ======================= TAMPILAN BARU =======================
 const bgDark = Color(0xFF14111A), lav = Color(0xFFD0BCFF), cyan = Color(0xFF22E5FF), cyanA = Color(0xE622E5FF), amber = Color(0xFFFFA000);
 const defPal = <Color>[Color(0xFFF4F4F4), Color(0xFFF44336), Color(0xFF43A047), Color(0xFFFFEB3B), Color(0xFFFB8C00), Color(0xFF1E88E5)];
@@ -1277,13 +1738,69 @@ Geo geoFromPuz(Puz p) {
   return (geo, cols);
 }
 
-final Geo geo3 = geoCube(sts, 1.5, 1.0), geo2 = geoCube(sts2, 2.0, 2.0), geoPyr = geoFromPuz(puzP), geoSk = geoFromPuz(puzS);
-Geo geoOf(int code) => code == 3 ? geo3 : (code == 2 ? geo2 : (code == 4 ? geoPyr : geoSk));
+/// Kubus 4x4: badan kubus kecil, stiker, dan 36 gerakan lapisan (urutan sama dengan mv4).
+Geo geoCubeFromPuz(Puz p) {
+  final g = Geo(6, p.per);
+  g.rad = p.rad;
+  g.arrowLen = 1.6;
+  g.poly.addAll(p.poly);
+  g.cen.addAll(p.cen);
+  g.nor.addAll(p.nor);
+  g.face.addAll(p.face);
+  g.outline.addAll(p.outline);
+  for (var f = 0; f < 6; f++) {
+    g.faceNor.add(p.nor[f * p.per]);
+  }
+  final cubies = <String, List<double>>{};
+  for (var i = 0; i < 96; i++) {
+    cubies['${st4[i].p}'] = [for (final x in st4[i].p) x / 2];
+  }
+  for (final c in cubies.values) {
+    for (var a = 0; a < 3; a++) {
+      for (final sg in [-1.0, 1.0]) {
+        final t1 = (a + 1) % 3, t2 = (a + 2) % 3, nn = [for (var k = 0; k < 3; k++) k == a ? sg : 0.0];
+        final ctr = [for (var k = 0; k < 3; k++) c[k] + nn[k] * .5];
+        List<double> q(double u, double w) {
+          final r = List<double>.from(ctr);
+          r[t1] += u;
+          r[t2] += w;
+          return r;
+        }
+
+        g.bodyPoly.add([q(-.5, -.5), q(.5, -.5), q(.5, .5), q(-.5, .5)]);
+        g.bodyNor.add(nn);
+        g.bodyPos.add(c);
+      }
+    }
+  }
+  for (var k = 0; k < p.mv.length; k++) {
+    final a = k ~/ 12, j = (k % 12) ~/ 3, t = k % 3 + 1;
+    g.mv.add(p.mv[k]);
+    g.axis.add(p.axis[k]);
+    g.movers.add(p.movers[k]);
+    g.ang.add(t == 1 ? -pi / 2 : (t == 2 ? -pi : pi / 2));
+    g.arrowDir.add(t == 3 ? 1.0 : -1.0);
+    g.layerKey.add([a.toDouble(), (2 * j - 3) / 2]);
+  }
+  return g;
+}
+
+final Geo geo3 = geoCube(sts, 1.5, 1.0), geo2 = geoCube(sts2, 2.0, 2.0), geoPyr = geoFromPuz(puzP), geoSk = geoFromPuz(puzS), geo4 = geoCubeFromPuz(puzN);
+Geo geoOf(int code) => code == 3 ? geo3 : (code == 2 ? geo2 : (code == 4 ? geoPyr : (code == 6 ? geo4 : geoSk)));
 
 /// Sudut pandang (yaw, pitch) agar sisi f menghadap layar dengan sedikit miring.
 Offset faceView(Geo g, int f) {
   final n = g.faceNor[f], r = sqrt(n[0] * n[0] + n[2] * n[2]);
   return Offset(atan2(-n[0], n[2]) - .35, atan2(n[1], r) + .3);
+}
+
+/// Sudut pandang yang menghadap lapisan yang sedang diputar, supaya panahnya selalu terlihat.
+Offset moveView(Geo g, int mi) {
+  final lk = g.layerKey[mi];
+  var n = g.axis[mi];
+  if (lk.isNotEmpty && lk[1] < 0) n = vmul(n, -1.0);
+  final r = sqrt(n[0] * n[0] + n[2] * n[2]);
+  return Offset(atan2(-n[0], n[2]) - .35, atan2(n[1], r).clamp(-1.0, 1.0).toDouble() + .3);
 }
 
 bool inPoly(List<Offset> p, Offset t) {
@@ -1294,7 +1811,8 @@ bool inPoly(List<Offset> p, Offset t) {
   return c;
 }
 
-void arrowPaint(Canvas canvas, Offset a, Offset b, bool twice) {
+void arrowPaint(Canvas canvas, Offset a, Offset b, bool twice, [double alpha = 1.0]) {
+  final wh = Colors.white.withAlpha((255 * alpha).round()), cy = cyan.withAlpha((255 * alpha).round());
   final d = b - a, len = d.distance;
   if (len < 1) return;
   final u = d / len, w = Offset(-u.dy, u.dx), hs = len * .3;
@@ -1309,13 +1827,13 @@ void arrowPaint(Canvas canvas, Offset a, Offset b, bool twice) {
       a,
       base,
       Paint()
-        ..color = Colors.white
+        ..color = wh
         ..strokeWidth = wid + 3
         ..strokeCap = StrokeCap.round);
   canvas.drawPath(
       head,
       Paint()
-        ..color = Colors.white
+        ..color = wh
         ..style = PaintingStyle.stroke
         ..strokeWidth = 3
         ..strokeJoin = StrokeJoin.round);
@@ -1323,13 +1841,13 @@ void arrowPaint(Canvas canvas, Offset a, Offset b, bool twice) {
       a,
       base,
       Paint()
-        ..color = cyan
+        ..color = cy
         ..strokeWidth = wid
         ..strokeCap = StrokeCap.round);
-  canvas.drawPath(head, Paint()..color = cyan);
+  canvas.drawPath(head, Paint()..color = cy);
   if (twice) {
     final tp = TextPainter(
-        text: const TextSpan(text: '×2', style: TextStyle(color: cyan, fontSize: 14, fontWeight: FontWeight.bold, shadows: [Shadow(color: Colors.white, blurRadius: 3)])),
+        text: TextSpan(text: '×2', style: TextStyle(color: cy, fontSize: 14, fontWeight: FontWeight.bold, shadows: [Shadow(color: wh, blurRadius: 3)])),
         textDirection: TextDirection.ltr)
       ..layout();
     tp.paint(canvas, (a + b) / 2 - Offset(tp.width / 2, tp.height / 2 + 12));
@@ -1449,8 +1967,8 @@ class PuzPainter extends CustomPainter {
             ..strokeWidth = 3.2
             ..strokeJoin = StrokeJoin.round);
     }
-    final ak = arrow;
-    if (ak != null && k == null) {
+    final ak = arrow, al = k == null ? 1.0 : max(0.0, 1 - prog * 2.5);
+    if (ak != null && al > .02) {
       for (var f = 0; f < g.nf; f++) {
         if (v.tr(g.faceNor[f])[2] <= .02) continue;
         final idx = [for (final i in g.movers[ak]) if (g.face[i] == f) i];
@@ -1461,7 +1979,7 @@ class PuzPainter extends CustomPainter {
         if (vdot(vel, vel) < 1e-9) continue;
         vel = vnorm(vel);
         final len = idx.length > 1 ? g.arrowLen : .3, base = vadd(rep, vmul(n, .03));
-        arrowPaint(canvas, v.pt(vadd(base, vmul(vel, -len))), v.pt(vadd(base, vmul(vel, len))), g.mv[ak].endsWith('2'));
+        arrowPaint(canvas, v.pt(vadd(base, vmul(vel, -len))), v.pt(vadd(base, vmul(vel, len))), g.mv[ak].endsWith('2'), al);
       }
     }
   }
@@ -1498,10 +2016,11 @@ class GuideP extends CustomPainter {
       ..style = PaintingStyle.stroke
       ..strokeWidth = 1.6;
     Offset o(double x, double y) => Offset(x * size.width, y * size.height);
-    if (code == 2 || code == 3) {
-      for (var i = 0; i <= code; i++) {
-        canvas.drawLine(o(i / code, 0), o(i / code, 1), pa);
-        canvas.drawLine(o(0, i / code), o(1, i / code), pa);
+    if (code == 2 || code == 3 || code == 6) {
+      final g = code == 6 ? 4 : code;
+      for (var i = 0; i <= g; i++) {
+        canvas.drawLine(o(i / g, 0), o(i / g, 1), pa);
+        canvas.drawLine(o(0, i / g), o(1, i / g), pa);
       }
     } else if (code == 4) {
       final a = o(.5, .093), b = o(.03, .907), c = o(.97, .907);
@@ -1578,11 +2097,11 @@ class NetPainter extends CustomPainter {
 }
 
 // ---------- Pemecah dan pemindaian (dijalankan di isolate) ----------
-/// args = [kode puzzle, ...warna 0..5 atau -1]; hasil = (pesan galat, daftar langkah).
-(String?, List<String>) solveManual(List<int> a) {
-  final code = a[0], s = a.sublist(1), none = <String>[];
-  if (s.contains(-1)) return ('Masih ada kotak yang belum diwarnai.', none);
-  final need = code == 3 ? 9 : (code == 2 ? 4 : (code == 4 ? 9 : 5)), want = code == 4 ? 4 : 6;
+/// args = [kode puzzle, ...warna 0..5 atau -1]; hasil = (pesan galat, daftar langkah, jumlah langkah per tahap).
+(String?, List<String>, List<int>) solveManual(List<int> a) {
+  final code = a[0], s = a.sublist(1), none = <String>[], noSt = <int>[];
+  if (s.contains(-1)) return ('Masih ada kotak yang belum diwarnai.', none, noSt);
+  final need = code == 3 ? 9 : (code == 2 ? 4 : (code == 4 ? 9 : (code == 6 ? 16 : 5))), want = code == 4 ? 4 : 6;
   final cnt = List.filled(6, 0);
   for (final v in s) {
     cnt[v]++;
@@ -1591,17 +2110,18 @@ class NetPainter extends CustomPainter {
   if (used.length != want || used.any((c) => cnt[c] != need)) {
     final wrong = [for (final c in used) if (cnt[c] != need) '${names[c]} ${cnt[c]}'];
     final extra = wrong.isEmpty ? 'Jumlah warna yang dipakai belum sesuai.' : 'Yang belum pas: ${wrong.join(', ')}.';
-    return ('Setiap warna harus ada $need kotak ($want warna). $extra', none);
+    return ('Setiap warna harus ada $need kotak ($want warna). $extra', none, noSt);
   }
   final map = {for (var i = 0; i < used.length; i++) used[i]: i}, r = [for (final v in s) map[v]!];
   const msgBad = 'Susunan warna ini tidak mungkin ada pada puzzle asli. Periksa lagi warna yang kemungkinan salah.';
   List<String>? m;
+  var stages = noSt;
   if (code == 3) {
     final letter = List.filled(6, -1);
     for (var f = 0; f < 6; f++) {
       letter[r[f * 9 + 4]] = f;
     }
-    if (letter.contains(-1)) return ('Warna kotak tengah di tiap sisi harus berbeda.', none);
+    if (letter.contains(-1)) return ('Warna kotak tengah di tiap sisi harus berbeda.', none, noSt);
     try {
       m = solve([for (final v in r) faces[letter[v]]].join());
     } catch (_) {
@@ -1611,10 +2131,21 @@ class NetPainter extends CustomPainter {
     m = solve2(r);
   } else if (code == 4) {
     m = pySolve(r);
+  } else if (code == 6) {
+    List<Object>? res;
+    try {
+      res = solve4(r);
+    } catch (_) {
+      res = null;
+    }
+    if (res != null) {
+      m = [for (final x in List<int>.from(res[0] as List)) puzN.mv[x]];
+      stages = List<int>.from(res[1] as List);
+    }
   } else {
     m = skSolve(r);
   }
-  return m == null ? (msgBad, none) : (null, m);
+  return m == null ? (msgBad, none, noSt) : (null, m, stages);
 }
 
 List<List<int>> stepStates(int code, List<int> s0, List<String> mv) {
@@ -1625,6 +2156,8 @@ List<List<int>> stepStates(int code, List<int> s0, List<String> mv) {
       out.add(applyMove(c, m));
     } else if (code == 2) {
       out.add(applyMoveG(c, m, sts2, key2));
+    } else if (code == 6) {
+      out.add(app4(c, mv4[puzN.mv.indexOf(m)]));
     } else {
       final p = code == 4 ? puzP : puzS;
       out.add(p.apply(c, p.mv.indexOf(m)));
@@ -1637,6 +2170,15 @@ List<List<int>> stepStates(int code, List<int> s0, List<String> mv) {
 List<List<int>> scanToStates(List<Object> a) {
   final code = a[0] as int, raw = [for (final e in a[1] as List) List<double>.from(e as List)];
   if (code == 3) return [buildState(raw)];
+  if (code == 6) {
+    final (cl, pal) = classifyK(raw, 6);
+    final by = [for (var k = 0; k < 6; k++) cl.sublist(k * 16, k * 16 + 16)], out = <List<int>>[];
+    for (final s in polyCands(by, 16, 4, fr4, [...corn4, ...wing4], [0, 2, 1, 4, 5, 3], valid4)) {
+      out.add([for (final v in s) pal[v]]);
+      if (out.length >= 4) break;
+    }
+    return out;
+  }
   if (code == 2) {
     final r = solveScan2(raw);
     return [for (var i = 0; i + 1 < r.length; i += 2) List<int>.from(r[i] as List)];
@@ -1662,6 +2204,13 @@ List<int> randomState(int code) {
     var s = [for (var i = 0; i < 24; i++) i ~/ 4];
     for (var i = 0; i < 20; i++) {
       s = applyMoveG(s, 'RUF'[rnd.nextInt(3)] + const ['', "'", '2'][rnd.nextInt(3)], sts2, key2);
+    }
+    return s;
+  }
+  if (code == 6) {
+    var s = [for (var i = 0; i < 96; i++) i ~/ 16];
+    for (var i = 0; i < 30; i++) {
+      s = app4(s, mv4[rnd.nextInt(36)]);
     }
     return s;
   }
@@ -1718,7 +2267,7 @@ class CameraPane extends StatefulWidget {
 class _CameraPaneState extends State<CameraPane> {
   CameraController? cam;
   final slots = <Slot>[];
-  bool busy = false, torch = false, finishing = false, flashAuto = true, streaming = false;
+  bool busy = false, torch = false, finishing = false, streaming = false;
   double ev = 0, minEv = 0, maxEv = 0, sharpNow = 0, sharpPeak = 1, lumNow = 128;
   int lastFrameMs = 0, lastAimMs = 0, lastTuneMs = 0;
   String? error, note;
@@ -1796,15 +2345,7 @@ class _CameraPaneState extends State<CameraPane> {
     await aim();
   }
 
-  void toggleFlash() {
-    if (torch) {
-      setTorch(false);
-      flashAuto = false;
-    } else {
-      flashAuto = !flashAuto;
-    }
-    setState(() {});
-  }
+  void toggleFlash() => setTorch(!torch);
 
   /// Menilai ketajaman dan kecerahan dari kanal Y; fokus ulang dan atur cahaya otomatis.
   void onFrame(CameraImage im) {
@@ -1834,7 +2375,7 @@ class _CameraPaneState extends State<CameraPane> {
     if (mounted) setState(() {});
   }
 
-  /// Kecerahan dan lampu senter diatur otomatis: terlalu gelap naikkan, terlalu terang turunkan.
+  /// Kecerahan diatur otomatis: terlalu gelap dinaikkan, terlalu terang diturunkan. Lampu kilat hanya manual.
   void autoTune(int now) {
     final c = cam;
     if (c == null || busy || finishing || now - lastTuneMs < 900) return;
@@ -1846,12 +2387,6 @@ class _CameraPaneState extends State<CameraPane> {
       lastTuneMs = now;
       ev = min(maxEv, ev + .5);
       c.setExposureOffset(ev);
-    } else if (flashAuto && !torch && lumNow < 55 && ev >= maxEv - .01) {
-      lastTuneMs = now;
-      setTorch(true);
-    } else if (torch && lumNow > 215) {
-      lastTuneMs = now;
-      setTorch(false);
     }
   }
 
@@ -1868,8 +2403,20 @@ class _CameraPaneState extends State<CameraPane> {
     tgt = Offset(v.dx + 2 * pi * ((tgt.dx - v.dx) / (2 * pi)).round(), v.dy);
   }
 
-  (List<List<double>>, double) Function(Uint8List) get scanFn =>
-      widget.code == 3 ? scan3 : (widget.code == 2 ? scan2 : (widget.code == 4 ? scanP : scanK));
+  (List<List<double>>, double) Function(Uint8List) get scanFn {
+    switch (widget.code) {
+      case 3:
+        return scan3;
+      case 2:
+        return scan2;
+      case 4:
+        return scanP;
+      case 6:
+        return scanCube4;
+      default:
+        return scanK;
+    }
+  }
 
   List<Color?> shown() {
     final out = List<Color?>.filled(geo.n, null), per = geo.per;
@@ -1959,6 +2506,9 @@ class _CameraPaneState extends State<CameraPane> {
     if (sharpNow < sharpPeak * .6) {
       t = 'Sedang memfokus, tahan sebentar';
       c = const Color(0xFFEF6C00);
+    } else if (lumNow < 55 && ev >= maxEv - .01 && !torch) {
+      t = 'Terlalu gelap. Nyalakan lampu kilat.';
+      c = const Color(0xFFEF6C00);
     } else if (lumNow > 185 || lumNow < 90) {
       t = 'Menyesuaikan cahaya...';
       c = const Color(0xFF6A5ACD);
@@ -1972,7 +2522,7 @@ class _CameraPaneState extends State<CameraPane> {
 
   String get helpText => widget.code == 4
       ? 'Letakkan satu sisi segitiga di garis bantu, ujung segitiga menghadap atas. Urutan sisi bebas. Ambil foto untuk tiap sisi.'
-      : 'Arahkan satu sisi ke kotak. Urutan dan putaran sisi bebas, yang penting semua sisi terfoto. Kamera mengatur cahaya dan lampu sendiri.';
+      : 'Arahkan satu sisi ke kotak. Urutan dan putaran sisi bebas, yang penting semua sisi terfoto. Kecerahan diatur otomatis. Kalau terlalu gelap, nyalakan lampu kilat dengan ikon kilat.';
 
   @override
   Widget build(BuildContext context) {
@@ -2004,7 +2554,7 @@ class _CameraPaneState extends State<CameraPane> {
                   right: 2,
                   child: IconButton(
                     onPressed: toggleFlash,
-                    icon: Icon(torch ? Icons.flash_on : (flashAuto ? Icons.flash_auto : Icons.flash_off), color: Colors.white),
+                    icon: Icon(torch ? Icons.flash_on : Icons.flash_off, color: Colors.white),
                   ),
                 ),
                 Positioned(bottom: 8, left: 8, right: 8, child: Center(child: chip())),
@@ -2076,7 +2626,8 @@ class PuzzleScreen extends StatefulWidget {
 }
 
 class _PuzzleState extends State<PuzzleScreen> with TickerProviderStateMixin {
-  bool get cube => widget.code == 2 || widget.code == 3;
+  bool get cube => widget.code == 2 || widget.code == 3 || widget.code == 6;
+  int get gridN => widget.code == 6 ? 4 : widget.code;
   late final Geo geo = geoOf(widget.code);
   late final TabController tab = TabController(length: cube ? 3 : 2, vsync: this);
   late final AnimationController vc = AnimationController(vsync: this, duration: const Duration(milliseconds: 650));
@@ -2087,7 +2638,7 @@ class _PuzzleState extends State<PuzzleScreen> with TickerProviderStateMixin {
   List<List<int>> cands = [];
   Offset view = const Offset(-.7, .5), vFrom = const Offset(-.7, .5), vTo = const Offset(-.7, .5);
 
-  int get need => widget.code == 3 ? 9 : (widget.code == 2 ? 4 : (widget.code == 4 ? 9 : 5));
+  int get need => widget.code == 3 ? 9 : (widget.code == 2 ? 4 : (widget.code == 4 ? 9 : (widget.code == 6 ? 16 : 5)));
 
   @override
   void initState() {
@@ -2156,7 +2707,7 @@ class _PuzzleState extends State<PuzzleScreen> with TickerProviderStateMixin {
       err = r.$1;
     });
     if (r.$1 == null) {
-      Navigator.push(context, MaterialPageRoute(builder: (_) => SolutionScreen(code: widget.code, start: List<int>.from(state), moves: r.$2)));
+      Navigator.push(context, MaterialPageRoute(builder: (_) => SolutionScreen(code: widget.code, start: List<int>.from(state), moves: r.$2, stages: r.$3)));
     }
   }
 
@@ -2299,7 +2850,7 @@ class _PuzzleState extends State<PuzzleScreen> with TickerProviderStateMixin {
       ]);
 
   Widget origamiTab() {
-    final n = widget.code;
+    final n = gridN;
     return Column(children: [
       const Padding(padding: EdgeInsets.fromLTRB(16, 8, 8, 0), child: Align(alignment: Alignment.centerLeft, child: HelpBtn('Ini denah kubus yang dibuka datar. Ketuk kotak untuk memilih, lalu ketuk warna di bawah.'))),
       Expanded(
@@ -2344,7 +2895,8 @@ class SolutionScreen extends StatefulWidget {
   final int code;
   final List<int> start;
   final List<String> moves;
-  const SolutionScreen({super.key, required this.code, required this.start, required this.moves});
+  final List<int> stages;
+  const SolutionScreen({super.key, required this.code, required this.start, required this.moves, this.stages = const []});
   @override
   State<SolutionScreen> createState() => _SolState();
 }
@@ -2355,19 +2907,49 @@ class _SolState extends State<SolutionScreen> with TickerProviderStateMixin {
   late final List<int> mvIdx = [for (final m in widget.moves) geo.mv.indexOf(m)];
   late final TabController tab = TabController(length: 2, vsync: this);
   late final AnimationController ctl = AnimationController(vsync: this);
+  late final AnimationController vc = AnimationController(vsync: this, duration: const Duration(milliseconds: 700));
+  Offset vFrom = const Offset(-.7, .5), vTo = const Offset(-.7, .5);
   final strip = ScrollController();
   int step = 0, cols = 4;
   bool playing = false, animating = false;
   double speed = 1.0;
-  late Offset view = defView;
+  late Offset view = viewForStep(0);
 
   int get total => widget.moves.length;
   Offset get defView => widget.code == 4 ? const Offset(-.785, .62) : const Offset(-.7, .5);
+
+  Offset viewForStep(int i) => i < total && mvIdx[i] >= 0 ? moveView(geo, mvIdx[i]) : defView;
+
+  @override
+  void initState() {
+    super.initState();
+    vc.addListener(() {
+      setState(() => view = Offset.lerp(vFrom, vTo, Curves.easeInOutCubic.transform(vc.value))!);
+    });
+  }
+
+  void goView(Offset t) {
+    vFrom = view;
+    vTo = Offset(t.dx + 2 * pi * ((view.dx - t.dx) / (2 * pi)).round(), t.dy);
+    vc.forward(from: 0);
+  }
+
+  String stageOf(int i) {
+    if (widget.stages.length != 4) return '';
+    const nm = ['Menyusun pusat', 'Menyatukan sisi', 'Mengatasi paritas', 'Menyelesaikan seperti kubus 3×3'];
+    var acc = 0;
+    for (var s = 0; s < 4; s++) {
+      acc += widget.stages[s];
+      if (i < acc) return nm[s];
+    }
+    return '';
+  }
 
   @override
   void dispose() {
     tab.dispose();
     ctl.dispose();
+    vc.dispose();
     strip.dispose();
     super.dispose();
   }
@@ -2386,6 +2968,7 @@ class _SolState extends State<SolutionScreen> with TickerProviderStateMixin {
       return;
     }
     setState(() => animating = true);
+    goView(viewForStep(step));
     ctl.duration = Duration(milliseconds: (900 / speed).round());
     ctl.forward(from: 0).whenComplete(() {
       if (!mounted) return;
@@ -2424,6 +3007,7 @@ class _SolState extends State<SolutionScreen> with TickerProviderStateMixin {
       playing = false;
       step--;
     });
+    goView(viewForStep(step));
     scrollStrip();
   }
 
@@ -2434,6 +3018,7 @@ class _SolState extends State<SolutionScreen> with TickerProviderStateMixin {
       step = i;
       playing = false;
     });
+    goView(viewForStep(step));
     scrollStrip();
   }
 
@@ -2445,7 +3030,7 @@ class _SolState extends State<SolutionScreen> with TickerProviderStateMixin {
         width: 112,
         margin: const EdgeInsets.symmetric(horizontal: 3),
         decoration: BoxDecoration(border: Border.all(color: hi ? const Color(0xFF26A69A) : Colors.transparent, width: 2)),
-        child: CustomPaint(size: Size.infinite, painter: PuzPainter(geo, stateCols(states[i]), defView.dx, defView.dy, zoom: .95, arrow: mi >= 0 ? mi : null)),
+        child: CustomPaint(size: Size.infinite, painter: PuzPainter(geo, stateCols(states[i]), viewForStep(i).dx, viewForStep(i).dy, zoom: .95, arrow: mi >= 0 ? mi : null)),
       ),
     );
   }
@@ -2458,6 +3043,7 @@ class _SolState extends State<SolutionScreen> with TickerProviderStateMixin {
         child: Column(children: [
           Text(label, style: const TextStyle(fontSize: 34, fontWeight: FontWeight.bold)),
           if (total > 0) Text('Langkah ${min(step + 1, total)} dari $total', style: const TextStyle(color: Colors.white60)),
+          if (stageOf(step).isNotEmpty) Text(stageOf(step), style: const TextStyle(color: lav, fontSize: 13)),
         ]),
       ),
       Expanded(
@@ -2470,7 +3056,7 @@ class _SolState extends State<SolutionScreen> with TickerProviderStateMixin {
               return CustomPaint(
                 size: Size.infinite,
                 painter: PuzPainter(geo, stateCols(states[step]), view.dx, view.dy,
-                    anim: animating && mi >= 0 ? mi : null, prog: Curves.easeInOut.transform(ctl.value), arrow: !animating && mi >= 0 ? mi : null),
+                    anim: animating && mi >= 0 ? mi : null, prog: Curves.easeInOut.transform(ctl.value), arrow: mi >= 0 ? mi : null),
               );
             },
           ),
@@ -2580,7 +3166,8 @@ class HomeScreen extends StatefulWidget {
 
 class _HomeState extends State<HomeScreen> {
   int tab = 0;
-  final b223 = geoBox(2, 2, 3), b321 = geoBox(3, 2, 1), b332 = geoBox(3, 3, 2), b666 = geoBox(6, 6, 6), b444 = geoBox(4, 4, 4), b555 = geoBox(5, 5, 5);
+  final b223 = geoBox(2, 2, 3), b321 = geoBox(3, 2, 1), b332 = geoBox(3, 3, 2), b666 = geoBox(6, 6, 6), b555 = geoBox(5, 5, 5);
+  final c4 = <Color?>[for (var i = 0; i < 96; i++) defPal[i ~/ 16]];
   final c3 = <Color?>[for (var i = 0; i < 54; i++) defPal[i ~/ 9]];
   final c2 = <Color?>[for (var i = 0; i < 24; i++) defPal[i ~/ 4]];
   final cp = <Color?>[for (var i = 0; i < 36; i++) defPal[const [1, 2, 5, 3][i ~/ 9]]];
@@ -2622,7 +3209,7 @@ class _HomeState extends State<HomeScreen> {
           height: 150,
           child: Row(children: [
             Expanded(child: card('2×2×2', geo2, c2, code: 2)),
-            Expanded(child: card('4×4×4', b444.$1, b444.$2, on: false)),
+            Expanded(child: card('4×4×4', geo4, c4, code: 6)),
             Expanded(child: card('5×5×5', b555.$1, b555.$2, on: false)),
           ]),
         ),
