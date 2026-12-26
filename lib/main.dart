@@ -936,7 +936,7 @@ bool pyValid(List<int> s) {
   for (final e in pyEdges) {
     final a = s[e[0]], b = s[e[1]];
     if (a == b) return false;
-    pairs.add(min(a, b) * 4 + max(a, b));
+    pairs.add(a < b ? a * 4 + b : b * 4 + a);
   }
   return pairs.length == 6;
 }
@@ -1579,14 +1579,22 @@ bool valid4(List<int> s) {
     }
   }
   if (pairs != 12) return false;
-  final pc = <int, int>{};
+  final pc = List<int>.filled(36, 0);
   for (final g in wing4) {
-    final a = s[g[0]], b = s[g[1]];
+    final int a = s[g[0]], b = s[g[1]];
     if (a == b) return false;
-    final k = min(a, b) * 6 + max(a, b);
-    pc[k] = (pc[k] ?? 0) + 1;
+    final int k = a < b ? a * 6 + b : b * 6 + a;
+    pc[k] = pc[k] + 1;
   }
-  return pc.length == 12 && pc.values.every((v) => v == 2);
+  var kinds = 0;
+  var allTwo = true;
+  for (final v in pc) {
+    if (v != 0) {
+      kinds++;
+      if (v != 2) allTwo = false;
+    }
+  }
+  return kinds == 12 && allTwo;
 }
 
 (List<List<double>>, double) scanCube4(Uint8List b) => scanPoly(b, puzN.pts, .03, false);
