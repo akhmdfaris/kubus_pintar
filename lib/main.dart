@@ -2926,7 +2926,7 @@ class _SolState extends State<SolutionScreen> with TickerProviderStateMixin {
   int get total => widget.moves.length;
   Offset get defView => widget.code == 4 ? const Offset(-.785, .62) : const Offset(-.7, .5);
 
-  Offset viewForStep(int i) => i < total && mvIdx[i] >= 0 ? moveView(geo, mvIdx[i]) : defView;
+  Offset viewForStep(int i) => defView;
 
   @override
   void initState() {
@@ -2976,8 +2976,7 @@ class _SolState extends State<SolutionScreen> with TickerProviderStateMixin {
       return;
     }
     setState(() => animating = true);
-    goView(viewForStep(step));
-    ctl.duration = Duration(milliseconds: (900 / speed).round());
+    ctl.duration = Duration(milliseconds: (1800 / speed).round());
     ctl.forward(from: 0).whenComplete(() {
       if (!mounted) return;
       setState(() {
@@ -2986,7 +2985,7 @@ class _SolState extends State<SolutionScreen> with TickerProviderStateMixin {
       });
       scrollStrip();
       if (playing && step < total) {
-        Future.delayed(const Duration(milliseconds: 120), () {
+        Future.delayed(Duration(milliseconds: (900 / speed).round()), () {
           if (mounted && playing && !animating) runStep();
         });
       } else {
@@ -3015,7 +3014,6 @@ class _SolState extends State<SolutionScreen> with TickerProviderStateMixin {
       playing = false;
       step--;
     });
-    goView(viewForStep(step));
     scrollStrip();
   }
 
@@ -3026,7 +3024,6 @@ class _SolState extends State<SolutionScreen> with TickerProviderStateMixin {
       step = i;
       playing = false;
     });
-    goView(viewForStep(step));
     scrollStrip();
   }
 
@@ -3088,7 +3085,7 @@ class _SolState extends State<SolutionScreen> with TickerProviderStateMixin {
           DropdownButton<double>(
             value: speed,
             underline: const SizedBox.shrink(),
-            items: [for (final s in const [.5, 1.0, 2.0, 4.0]) DropdownMenuItem<double>(value: s, child: Text('×$s'))],
+            items: [for (final s in const [.5, .75, 1.0, 1.5, 2.0]) DropdownMenuItem<double>(value: s, child: Text('×$s'))],
             onChanged: (v) {
               if (v != null) setState(() => speed = v);
             },
